@@ -10,8 +10,9 @@ const DEFAULT_SYMBOLS = [
     name: "Vàng Thế Giới (Gold Spot)",
     category: "Hàng hóa",
     tv_symbol: "OANDA:XAUUSD",
+    yf_symbol: "GC=F",
     icon: "🟡",
-    base_price: 3698.50,
+    base_price: 3669.50,
     decimals: 2,
     unit: "USD/oz"
   },
@@ -20,6 +21,7 @@ const DEFAULT_SYMBOLS = [
     name: "Dầu Thô WTI (Crude Oil)",
     category: "Hàng hóa",
     tv_symbol: "TVC:USOIL",
+    yf_symbol: "CL=F",
     icon: "🛢️",
     base_price: 84.15,
     decimals: 2,
@@ -30,6 +32,7 @@ const DEFAULT_SYMBOLS = [
     name: "Euro / Đô La Mỹ",
     category: "Forex",
     tv_symbol: "FX:EURUSD",
+    yf_symbol: "EURUSD=X",
     icon: "💶",
     base_price: 1.0845,
     decimals: 4,
@@ -40,6 +43,7 @@ const DEFAULT_SYMBOLS = [
     name: "US Tech 100 (Nasdaq 100)",
     category: "Chỉ số",
     tv_symbol: "CAPITALCOM:US100",
+    yf_symbol: "NQ=F",
     icon: "💻",
     base_price: 24850.0,
     decimals: 1,
@@ -50,9 +54,11 @@ const DEFAULT_SYMBOLS = [
     name: "Bitcoin / USD",
     category: "Crypto",
     tv_symbol: "BINANCE:BTCUSDT",
+    yf_symbol: "BTC-USD",
+    binance_symbol: "BTCUSDT",
     icon: "₿",
     base_price: 60450.0,
-    decimals: 1,
+    decimals: 2,
     unit: "USD"
   },
   {
@@ -60,6 +66,8 @@ const DEFAULT_SYMBOLS = [
     name: "Ethereum / USD",
     category: "Crypto",
     tv_symbol: "BINANCE:ETHUSDT",
+    yf_symbol: "ETH-USD",
+    binance_symbol: "ETHUSDT",
     icon: "🔷",
     base_price: 3420.0,
     decimals: 2,
@@ -70,6 +78,7 @@ const DEFAULT_SYMBOLS = [
     name: "Bảng Anh / Đô La Mỹ",
     category: "Forex",
     tv_symbol: "FX:GBPUSD",
+    yf_symbol: "GBPUSD=X",
     icon: "💷",
     base_price: 1.2980,
     decimals: 4,
@@ -80,6 +89,7 @@ const DEFAULT_SYMBOLS = [
     name: "S&P 500 Index",
     category: "Chỉ số",
     tv_symbol: "FOREXCOM:SPXUSD",
+    yf_symbol: "^GSPC",
     icon: "📈",
     base_price: 5880.0,
     decimals: 1,
@@ -92,9 +102,69 @@ let currentSymbol = DEFAULT_SYMBOLS[0];
 let currentTimeframe = "60"; // 60 phút = 1H
 let activeCategory = "all";
 let activeDockTab = "signals";
-let activeChartView = "tradingview"; // 'tradingview' hoặc 'vzo_obv'
+let activeChartView = "tradingview"; // 'tradingview', 'vzo_obv', 'deep_dive'
 let activePineTab = "vzo";
 let customSymbols = JSON.parse(localStorage.getItem("tq_custom_symbols") || "[]");
+
+// Trạng thái dữ liệu trực tuyến
+let liveBars = [];
+let liveVzoData = [];
+let liveObvData = [];
+let latestAnalysis = null;
+let liveStatusInfo = { isLive: false, label: "Đang tải...", detail: "" };
+let activeBinanceWs = null;
+let activeFeedRequestId = 0;
+let yahooPollTimer = null;
+let watchlistPollTimer = null;
+
+const BINANCE_TF_MAP = {
+  "1": "1m",
+  "5": "5m",
+  "15": "15m",
+  "60": "1h",
+  "240": "4h",
+  "D": "1d",
+  "W": "1w"
+};
+
+const YF_TF_MAP = {
+  "1": { interval: "1m", range: "1d" },
+  "5": { interval: "5m", range: "5d" },
+  "15": { interval: "15m", range: "5d" },
+  "60": { interval: "1h", range: "1mo" },
+  "240": { interval: "1h", range: "3mo", resample4h: true },
+  "D": { interval: "1d", range: "1y" },
+  "W": { interval: "1wk", range: "5y" }
+};
+
+const CLOUDFLARE_WORKER_CODE = `export default {
+  async fetch(request) {
+    const reqUrl = new URL(request.url);
+    const symbol = reqUrl.searchParams.get("symbol");
+    const interval = reqUrl.searchParams.get("interval") || "1h";
+    const range = reqUrl.searchParams.get("range") || "1mo";
+
+    if (!symbol) {
+      return new Response(JSON.stringify({ error: "Missing symbol" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+      });
+    }
+
+    const yfUrl = \`https://query1.finance.yahoo.com/v8/finance/chart/\${encodeURIComponent(symbol)}?interval=\${encodeURIComponent(interval)}&range=\${encodeURIComponent(range)}\`;
+    const resp = await fetch(yfUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+    const body = await resp.text();
+
+    return new Response(body, {
+      status: resp.status,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store"
+      }
+    });
+  }
+};`;
 
 // Hash SHA-256 của mật khẩu mặc định "tbk1102"
 const DEFAULT_PASSWORD_HASH = "3ff0d3137f4b3ac0f2696dbf651daa91b252bbaa594fa629cbaa50903b5da150";
@@ -191,23 +261,25 @@ function renderWatchlist() {
     const item = document.createElement("div");
     item.className = `symbol-item ${isSelected ? "active" : ""}`;
     
-    const randomShift = (Math.random() * 0.4 - 0.2);
-    const changePct = (0.35 + randomShift).toFixed(2);
+    const displayPrice = typeof s.live_price === "number" ? s.live_price : s.base_price;
+    const hasPct = typeof s.change_pct === "number";
+    const changePct = hasPct ? s.change_pct.toFixed(2) : "0.00";
     const isPositive = parseFloat(changePct) >= 0;
-    const changeColor = isPositive ? "text-green" : "text-red";
-    const changeSign = isPositive ? "+" : "";
+    const changeColor = hasPct ? (isPositive ? "text-green" : "text-red") : "";
+    const changeSign = (hasPct && isPositive) ? "+" : "";
+    const liveDot = s.is_live ? `<span style="color:#00e676; font-size:9px; margin-left:4px;" title="Giá Online Thật">●</span>` : "";
     
     item.innerHTML = `
       <div class="symbol-left">
         <span class="symbol-icon">${s.icon}</span>
         <div>
-          <div class="symbol-code">${s.code}</div>
+          <div class="symbol-code">${s.code}${liveDot}</div>
           <div class="symbol-name">${s.name}</div>
         </div>
       </div>
       <div class="symbol-right">
-        <div class="symbol-price">${s.base_price.toLocaleString("en-US", {minimumFractionDigits: s.decimals, maximumFractionDigits: s.decimals})}</div>
-        <div class="symbol-change ${changeColor}">${changeSign}${changePct}%</div>
+        <div class="symbol-price">${displayPrice.toLocaleString("en-US", {minimumFractionDigits: s.decimals, maximumFractionDigits: s.decimals})}</div>
+        <div class="symbol-change ${changeColor}">${hasPct ? `${changeSign}${changePct}%` : "—"}</div>
       </div>
     `;
     
@@ -233,12 +305,11 @@ function selectSymbol(symbolObj) {
   
   if (activeChartView === "tradingview") {
     renderTradingViewChart();
-  } else if (activeChartView === "vzo_obv") {
-    renderVzoObvCanvases();
   } else if (activeChartView === "deep_dive") {
     renderDeepDive();
   }
   
+  loadRealMarketFeedForActiveSymbol();
   renderSignalsAndIntelligence();
 }
 
@@ -265,7 +336,10 @@ function switchChartView(mode) {
     if (tvContainer) tvContainer.style.display = "none";
     if (subContainer) subContainer.style.display = "flex";
     if (deepContainer) deepContainer.style.display = "none";
-    renderVzoObvCanvases();
+    if (liveBars.length > 0) {
+      redrawVzoObvCanvasesOnly();
+    }
+    loadRealMarketFeedForActiveSymbol();
   } else if (mode === "deep_dive") {
     if (tvContainer) tvContainer.style.display = "none";
     if (subContainer) subContainer.style.display = "none";
@@ -326,11 +400,10 @@ function setTimeframe(tf) {
   
   if (activeChartView === "tradingview") {
     renderTradingViewChart();
-  } else if (activeChartView === "vzo_obv") {
-    renderVzoObvCanvases();
   } else if (activeChartView === "deep_dive") {
     renderDeepDive();
   }
+  loadRealMarketFeedForActiveSymbol();
   renderSignalsAndIntelligence();
 }
 
@@ -425,18 +498,425 @@ function computeOBV(bars) {
   return macdObv.map(v => (v / mean) * 9.5);
 }
 
-function renderVzoObvCanvases() {
+function computeEMA(values, period) {
+  if (!values || values.length === 0) return [];
+  const k = 2 / (period + 1);
+  const out = [values[0]];
+  for (let i = 1; i < values.length; i++) {
+    out.push(values[i] * k + out[i - 1] * (1 - k));
+  }
+  return out;
+}
+
+function computeTechnicalMetrics(bars, vzoArr, obvArr) {
+  if (!bars || bars.length < 2) return null;
+  const closes = bars.map(b => b.close);
+  const last = bars[bars.length - 1];
+  const prev = bars[bars.length - 2];
+
+  const ema20Arr = computeEMA(closes, 20);
+  const ema50Arr = computeEMA(closes, 50);
+  const ema200Arr = computeEMA(closes, 200);
+  const ema12Arr = computeEMA(closes, 12);
+  const ema26Arr = computeEMA(closes, 26);
+
+  const macdSeries = ema12Arr.map((v, i) => v - ema26Arr[i]);
+  const macdSignalArr = computeEMA(macdSeries, 9);
+
+  // RSI 14
+  let gainSum = 0;
+  let lossSum = 0;
+  const rsiPeriod = Math.min(14, closes.length - 1);
+  for (let i = closes.length - rsiPeriod; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff > 0) gainSum += diff;
+    else lossSum -= diff;
+  }
+  const avgGain = gainSum / (rsiPeriod || 1);
+  const avgLoss = lossSum / (rsiPeriod || 1);
+  const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+  const rsi14 = avgLoss === 0 ? 100 : (100 - 100 / (1 + rs));
+
+  // ATR 14
+  const atrPeriod = Math.min(14, bars.length - 1);
+  let trSum = 0;
+  for (let i = bars.length - atrPeriod; i < bars.length; i++) {
+    const b = bars[i];
+    const pc = bars[i - 1].close;
+    trSum += Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc));
+  }
+  const atr14 = trSum / (atrPeriod || 1);
+
+  // Bollinger Bands 20
+  const bbSlice = closes.slice(-20);
+  const sma20 = bbSlice.reduce((a, b) => a + b, 0) / bbSlice.length;
+  const variance = bbSlice.reduce((a, b) => a + Math.pow(b - sma20, 2), 0) / bbSlice.length;
+  const std20 = Math.sqrt(variance);
+  const bbUpper = sma20 + 2 * std20;
+  const bbLower = sma20 - 2 * std20;
+
+  // Pivot Points (24 thanh gần nhất)
+  const recent = bars.slice(-24);
+  const h = Math.max(...recent.map(b => b.high));
+  const l = Math.min(...recent.map(b => b.low));
+  const c = last.close;
+  const p = (h + l + c) / 3;
+  const pivots = {
+    r3: h + 2 * (p - l),
+    r2: p + (h - l),
+    r1: 2 * p - l,
+    p,
+    s1: 2 * p - h,
+    s2: p - (h - l),
+    s3: l - 2 * (h - p)
+  };
+
+  const ema20 = ema20Arr[ema20Arr.length - 1];
+  const ema50 = ema50Arr[ema50Arr.length - 1];
+  const ema200 = ema200Arr[ema200Arr.length - 1];
+  const macd = macdSeries[macdSeries.length - 1];
+  const macdSignal = macdSignalArr[macdSignalArr.length - 1];
+
+  const vzoNow = vzoArr[vzoArr.length - 1] ?? 0;
+  const vzoPrev = vzoArr[vzoArr.length - 2] ?? vzoNow;
+  const obvNow = obvArr[obvArr.length - 1] ?? 0;
+  const obvPrev = obvArr[obvArr.length - 2] ?? obvNow;
+
+  // Chấm điểm đa chỉ số thực tế
+  let bullPoints = 0;
+  let totalWeight = 100;
+  bullPoints += (c > ema20 && ema20 > ema50) ? 25 : (c > ema20 ? 15 : 5);
+  bullPoints += (c > ema200) ? 15 : 3;
+  bullPoints += (rsi14 > 50 && rsi14 < 75) ? 15 : (rsi14 <= 30 ? 14 : 6);
+  bullPoints += (macd > macdSignal) ? 15 : 4;
+  bullPoints += (vzoNow > 0 || vzoNow > vzoPrev) ? 15 : 4;
+  bullPoints += (obvNow > 0 || obvNow > obvPrev) ? 15 : 4;
+
+  const bullProb = Math.max(10, Math.min(92, Math.round((bullPoints / totalWeight) * 100)));
+  const bearProb = 100 - bullProb;
+
+  return {
+    price: c,
+    prevClose: prev.close,
+    ema20,
+    ema50,
+    ema200,
+    rsi14,
+    macd,
+    macdSignal,
+    bbUpper,
+    bbLower,
+    atr14,
+    pivots,
+    vzoNow,
+    vzoPrev,
+    vzoHookUp: vzoNow >= vzoPrev,
+    obvNow,
+    obvPrev,
+    obvHookUp: obvNow >= obvPrev,
+    bullProb,
+    bearProb,
+    isBullish: bullProb >= 55
+  };
+}
+
+function updateDataBadgeUI() {
+  const badge = document.getElementById("data_source_badge");
+  if (!badge) return;
+  badge.textContent = liveStatusInfo.label;
+  badge.title = liveStatusInfo.detail || "Bấm để cài đặt nguồn dữ liệu thật";
+  badge.classList.remove("live", "warn");
+  badge.classList.add(liveStatusInfo.isLive ? "live" : "warn");
+}
+
+function redrawVzoObvCanvasesOnly() {
   const labelEl = document.getElementById("label_price_chart");
-  if (labelEl) labelEl.textContent = `${currentSymbol.code} — Nến Nhật & Supertrend Toàn Cảnh (Góc Nhìn Rộng)`;
-  
-  // Mở rộng lên 220 cây nến để thu gom biểu đồ nhìn dài hơn và rộng hơn
-  const bars = generateSimulatedMarketBars(currentSymbol.base_price, 220);
-  const vzoData = computeVZO(bars);
-  const obvData = computeOBV(bars);
-  
-  drawPriceCanvas(bars);
-  drawVzoCanvas(vzoData);
-  drawObvCanvas(obvData);
+  if (labelEl) {
+    const modeTag = liveStatusInfo.isLive ? "Dữ Liệu Thật Online" : "Mô Phỏng";
+    labelEl.textContent = `${currentSymbol.code} — Nến Nhật, Supertrend, VZO & OBV (${modeTag})`;
+  }
+  updateDataBadgeUI();
+  if (!liveBars.length) return;
+  drawPriceCanvas(liveBars);
+  drawVzoCanvas(liveVzoData);
+  drawObvCanvas(liveObvData);
+}
+
+function updateMarketStateFromBars(symbolObj, bars, sourceLabel, isLive, changePctOverride = null) {
+  if (!bars || bars.length < 2) return;
+  liveBars = bars;
+  liveVzoData = computeVZO(bars);
+  liveObvData = computeOBV(bars);
+  latestAnalysis = computeTechnicalMetrics(bars, liveVzoData, liveObvData);
+
+  const lastClose = bars[bars.length - 1].close;
+  const firstOpen = bars[0].open;
+  symbolObj.live_price = lastClose;
+  symbolObj.is_live = isLive;
+  if (typeof changePctOverride === "number" && !Number.isNaN(changePctOverride)) {
+    symbolObj.change_pct = changePctOverride;
+  } else if (typeof symbolObj.change_pct !== "number" && firstOpen) {
+    symbolObj.change_pct = ((lastClose - firstOpen) / firstOpen) * 100;
+  }
+
+  const timeStr = new Date().toLocaleTimeString("vi-VN");
+  liveStatusInfo = {
+    isLive,
+    label: isLive ? `🟢 LIVE: ${sourceLabel} (${timeStr})` : `🟡 MÔ PHỎNG — Bấm gắn Proxy lấy giá thật`,
+    detail: isLive
+      ? `Đang nhận dữ liệu thật từ ${sourceLabel}, cập nhật lúc ${timeStr}`
+      : "Chưa có kết nối Yahoo Finance proxy cho mã này. Bấm để cài đặt Cloudflare Worker miễn phí."
+  };
+
+  if (activeChartView === "vzo_obv") {
+    redrawVzoObvCanvasesOnly();
+  } else {
+    updateDataBadgeUI();
+  }
+
+  renderWatchlist();
+  if (activeDockTab === "signals" || activeDockTab === "vzo_obv" || activeDockTab === "indicators") {
+    renderSignalsAndIntelligence();
+  }
+}
+
+function stopActiveFeeds() {
+  if (activeBinanceWs) {
+    try { activeBinanceWs.close(); } catch (_) {}
+    activeBinanceWs = null;
+  }
+  if (yahooPollTimer) {
+    clearInterval(yahooPollTimer);
+    yahooPollTimer = null;
+  }
+}
+
+function getSavedProxyUrl() {
+  return (localStorage.getItem("tq_yf_proxy_url") || "").trim().replace(/\/+$/, "");
+}
+
+function isLocalPythonServer() {
+  const host = window.location.hostname;
+  if (!host) return false;
+  if (host === "localhost" || host === "127.0.0.1") return true;
+  if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return true;
+  return false;
+}
+
+function buildYahooFetchUrl(yfSymbol, interval, range) {
+  const savedProxy = getSavedProxyUrl();
+  const qs = `symbol=${encodeURIComponent(yfSymbol)}&interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
+  if (savedProxy) {
+    return `${savedProxy}?${qs}`;
+  }
+  if (isLocalPythonServer()) {
+    return `/api/yf?${qs}`;
+  }
+  return null;
+}
+
+function resampleBarsTo4H(bars) {
+  const grouped = [];
+  for (let i = 0; i < bars.length; i += 4) {
+    const chunk = bars.slice(i, i + 4);
+    grouped.push({
+      time: chunk[0].time,
+      open: chunk[0].open,
+      high: Math.max(...chunk.map(c => c.high)),
+      low: Math.min(...chunk.map(c => c.low)),
+      close: chunk[chunk.length - 1].close,
+      volume: chunk.reduce((s, c) => s + (c.volume || 0), 0)
+    });
+  }
+  return grouped;
+}
+
+async function fetchYahooBars(yfSymbol, tf) {
+  const cfg = YF_TF_MAP[tf] || YF_TF_MAP["60"];
+  const url = buildYahooFetchUrl(yfSymbol, cfg.interval, cfg.range);
+  if (!url) return null;
+
+  const resp = await fetch(url, { cache: "no-store" });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  const result = data?.chart?.result?.[0];
+  if (!result || !result.timestamp || !result.indicators?.quote?.[0]) {
+    throw new Error("Dữ liệu Yahoo Finance trống");
+  }
+
+  const ts = result.timestamp;
+  const q = result.indicators.quote[0];
+  let bars = [];
+  for (let i = 0; i < ts.length; i++) {
+    const o = q.open?.[i];
+    const h = q.high?.[i];
+    const l = q.low?.[i];
+    const c = q.close?.[i];
+    const v = q.volume?.[i] ?? 0;
+    if (o == null || h == null || l == null || c == null) continue;
+    bars.push({ time: ts[i] * 1000, open: o, high: h, low: l, close: c, volume: v || 1 });
+  }
+
+  if (cfg.resample4h) {
+    bars = resampleBarsTo4H(bars);
+  }
+  if (bars.length > 220) {
+    bars = bars.slice(-220);
+  }
+
+  const meta = result.meta || {};
+  let changePct = typeof meta.regularMarketChangePercent === "number" ? meta.regularMarketChangePercent : null;
+  if (changePct === null && meta.previousClose && bars.length) {
+    changePct = ((bars[bars.length - 1].close - meta.previousClose) / meta.previousClose) * 100;
+  }
+
+  return { bars, changePct };
+}
+
+async function fetchBinanceBars(binanceSymbol, tf) {
+  const interval = BINANCE_TF_MAP[tf] || "1h";
+  const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(binanceSymbol)}&interval=${interval}&limit=220`;
+  const resp = await fetch(url, { cache: "no-store" });
+  if (!resp.ok) throw new Error(`Binance HTTP ${resp.status}`);
+  const raw = await resp.json();
+  return raw.map(k => ({
+    time: k[0],
+    open: parseFloat(k[1]),
+    high: parseFloat(k[2]),
+    low: parseFloat(k[3]),
+    close: parseFloat(k[4]),
+    volume: parseFloat(k[5]) || 1
+  }));
+}
+
+function startBinanceWebSocket(symbolObj, tf, reqId) {
+  const interval = BINANCE_TF_MAP[tf] || "1h";
+  const stream = `${symbolObj.binance_symbol.toLowerCase()}@kline_${interval}`;
+  const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${stream}`);
+  activeBinanceWs = ws;
+
+  ws.onmessage = (event) => {
+    if (reqId !== activeFeedRequestId) return;
+    try {
+      const payload = JSON.parse(event.data);
+      const k = payload.k;
+      if (!k || !liveBars.length) return;
+
+      const candle = {
+        time: k.t,
+        open: parseFloat(k.o),
+        high: parseFloat(k.h),
+        low: parseFloat(k.l),
+        close: parseFloat(k.c),
+        volume: parseFloat(k.v) || 1
+      };
+
+      const last = liveBars[liveBars.length - 1];
+      if (last.time === candle.time) {
+        liveBars[liveBars.length - 1] = candle;
+      } else if (candle.time > last.time) {
+        liveBars.push(candle);
+        if (liveBars.length > 220) liveBars.shift();
+      }
+      updateMarketStateFromBars(symbolObj, liveBars, "Binance WS", true);
+    } catch (_) {}
+  };
+}
+
+async function loadRealMarketFeedForActiveSymbol() {
+  stopActiveFeeds();
+  const reqId = ++activeFeedRequestId;
+  const symbolObj = currentSymbol;
+  const tf = currentTimeframe;
+
+  liveStatusInfo = { isLive: false, label: "⏳ Đang kết nối dữ liệu thật...", detail: "" };
+  updateDataBadgeUI();
+
+  // 1. Ưu tiên Binance Live API + WebSocket cho Crypto
+  if (symbolObj.binance_symbol) {
+    try {
+      const bars = await fetchBinanceBars(symbolObj.binance_symbol, tf);
+      if (reqId !== activeFeedRequestId) return;
+      updateMarketStateFromBars(symbolObj, bars, "Binance Live", true);
+      startBinanceWebSocket(symbolObj, tf, reqId);
+      return;
+    } catch (err) {
+      console.warn("Binance fetch error:", err);
+    }
+  }
+
+  // 2. Yahoo Finance (qua /api/yf local hoặc Cloudflare Worker URL)
+  if (symbolObj.yf_symbol) {
+    const pullYahoo = async () => {
+      try {
+        const res = await fetchYahooBars(symbolObj.yf_symbol, tf);
+        if (reqId !== activeFeedRequestId) return false;
+        if (res && res.bars && res.bars.length >= 2) {
+          updateMarketStateFromBars(symbolObj, res.bars, "Yahoo Finance", true, res.changePct);
+          return true;
+        }
+      } catch (err) {
+        console.warn("Yahoo fetch error:", err);
+      }
+      return false;
+    };
+
+    const ok = await pullYahoo();
+    if (reqId !== activeFeedRequestId) return;
+    if (ok) {
+      yahooPollTimer = setInterval(pullYahoo, 10000);
+      return;
+    }
+  }
+
+  // 3. Fallback mô phỏng nếu chưa cấu hình proxy cho Vàng/Forex/Chỉ số
+  const simBars = generateSimulatedMarketBars(symbolObj.base_price, 220);
+  updateMarketStateFromBars(symbolObj, simBars, "Mô phỏng", false);
+}
+
+async function refreshWatchlistLiveQuotes() {
+  const all = getAllSymbols();
+
+  // Cập nhật tất cả mã Crypto từ Binance 24h Ticker (miễn phí, không cần key)
+  const binanceSyms = all.filter(s => s.binance_symbol);
+  if (binanceSyms.length > 0) {
+    try {
+      const symbolListParam = encodeURIComponent(JSON.stringify(binanceSyms.map(s => s.binance_symbol)));
+      const resp = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${symbolListParam}`, { cache: "no-store" });
+      if (resp.ok) {
+        const tickers = await resp.json();
+        tickers.forEach(t => {
+          const match = binanceSyms.find(s => s.binance_symbol === t.symbol);
+          if (match) {
+            match.live_price = parseFloat(t.lastPrice);
+            match.change_pct = parseFloat(t.priceChangePercent);
+            match.is_live = true;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  // Cập nhật các mã Yahoo nếu có proxy
+  const yfSyms = all.filter(s => s.yf_symbol && !s.binance_symbol);
+  if (yfSyms.length > 0 && (getSavedProxyUrl() || isLocalPythonServer())) {
+    await Promise.all(yfSyms.map(async (s) => {
+      try {
+        const res = await fetchYahooBars(s.yf_symbol, "D");
+        if (res && res.bars.length) {
+          s.live_price = res.bars[res.bars.length - 1].close;
+          if (typeof res.changePct === "number") s.change_pct = res.changePct;
+          s.is_live = true;
+        }
+      } catch (_) {}
+    }));
+  }
+
+  renderWatchlist();
+}
+
+function renderVzoObvCanvases() {
+  loadRealMarketFeedForActiveSymbol();
 }
 
 function drawPriceCanvas(bars) {
@@ -730,27 +1210,48 @@ function renderSignalsAndIntelligence() {
 }
 
 function renderSignalsTab(container) {
-  const basePrice = currentSymbol.base_price;
-  const atr = basePrice * 0.012;
-  
-  const isBullish = (currentSymbol.code === "XAUUSD" || currentSymbol.code === "USTEC" || currentSymbol.code === "BTCUSD");
-  const verdictText = isBullish ? "TĂNG MẠNH (STRONG BUY)" : "THIÊN VỀ GIẢM (BEARISH)";
-  const badgeClass = isBullish ? "badge-strong-buy" : "badge-sell";
-  const bullProb = isBullish ? 78 : 36;
-  const bearProb = 100 - bullProb;
-  
-  const entry = basePrice;
-  const sl = isBullish ? (basePrice - 1.5 * atr) : (basePrice + 1.5 * atr);
-  const tp1 = isBullish ? (basePrice + 1.5 * atr) : (basePrice - 1.5 * atr);
-  const tp2 = isBullish ? (basePrice + 3.0 * atr) : (basePrice - 3.0 * atr);
+  const m = latestAnalysis;
+  const price = m ? m.price : (currentSymbol.live_price || currentSymbol.base_price);
+  const atr = m ? m.atr14 : (price * 0.012);
   const dec = currentSymbol.decimals;
-  
+
+  const isBullish = m ? m.isBullish : (currentSymbol.code === "XAUUSD" || currentSymbol.code === "USTEC" || currentSymbol.code === "BTCUSD");
+  const bullProb = m ? m.bullProb : (isBullish ? 72 : 40);
+  const bearProb = 100 - bullProb;
+  const verdictText = bullProb >= 68
+    ? "TĂNG MẠNH (STRONG BUY)"
+    : (bullProb >= 55 ? "THIÊN VỀ TĂNG (BUY)" : (bullProb <= 32 ? "GIẢM MẠNH (STRONG SELL)" : "THIÊN VỀ GIẢM (BEARISH)"));
+  const badgeClass = bullProb >= 68
+    ? "badge-strong-buy"
+    : (bullProb >= 55 ? "badge-buy" : (bullProb <= 32 ? "badge-strong-sell" : "badge-sell"));
+
+  const vzoVal = m ? m.vzoNow : 0;
+  const vzoHookText = m ? `${m.vzoHookUp ? "Móc Lên" : "Móc Xuống"} (${vzoVal >= 0 ? "+" : ""}${vzoVal.toFixed(1)})` : "Đang tính...";
+  const vzoColorClass = (m && m.vzoHookUp) ? "text-green" : "text-red";
+
+  const obvVal = m ? m.obvNow : 0;
+  const obvText = m
+    ? `${obvVal >= 0 ? "Mây Xanh" : "Mây Đỏ"} (${obvVal >= 0 ? "+" : ""}${obvVal.toFixed(2)})`
+    : "Đang tính...";
+  const obvColorClass = (obvVal >= 0) ? "text-green" : "text-red";
+
+  const entry = price;
+  const sl = isBullish ? (price - 1.5 * atr) : (price + 1.5 * atr);
+  const tp1 = isBullish ? (price + 1.5 * atr) : (price - 1.5 * atr);
+  const tp2 = isBullish ? (price + 3.0 * atr) : (price - 3.0 * atr);
+  const syncText = (m && m.vzoHookUp && obvVal >= 0)
+    ? "⭐ VZO và OBV đang đồng thuận pha TĂNG!"
+    : ((m && !m.vzoHookUp && obvVal < 0)
+      ? "⚠️ VZO và OBV đang đồng thuận pha GIẢM!"
+      : "⚖️ VZO và OBV đang phân hóa — chờ xác nhận thêm.");
+  const syncColor = (m && m.vzoHookUp && obvVal >= 0) ? "#089981" : ((m && !m.vzoHookUp && obvVal < 0) ? "#f23645" : "#f59e0b");
+
   container.innerHTML = `
     <!-- Card Đánh Giá Cốt Lõi -->
     <div class="signal-box">
       <div class="signal-box-header">
         <span style="font-size: 11px; color: var(--text-secondary); text-transform: uppercase; font-weight: 700;">
-          ĐÁNH GIÁ XU HƯỚNG QUANT
+          ĐÁNH GIÁ XU HƯỚNG QUANT ${liveStatusInfo.isLive ? "🟢" : ""}
         </span>
         <span class="signal-badge ${badgeClass}">${verdictText}</span>
       </div>
@@ -774,14 +1275,14 @@ function renderSignalsTab(container) {
       </div>
       <div class="indicator-row">
         <span class="indicator-name">VZO Khối lượng ĐT:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.15);">Móc Lên (+38.5)</span>
+        <span class="indicator-status-pill ${vzoColorClass}" style="background: rgba(8,153,129,0.15);">${vzoHookText}</span>
       </div>
       <div class="indicator-row">
         <span class="indicator-name">OBV MACD Zero Lag:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.15);">Cạn Cung (Mây Xanh)</span>
+        <span class="indicator-status-pill ${obvColorClass}" style="background: rgba(8,153,129,0.15);">${obvText}</span>
       </div>
-      <div style="font-size: 11px; color: #089981; font-weight: 700; margin-top: 6px;">
-        ⭐ Siêu Tín Hiệu: VZO và OBV đang cùng pha TĂNG!
+      <div style="font-size: 11px; color: ${syncColor}; font-weight: 700; margin-top: 6px;">
+        ${syncText}
       </div>
     </div>
 
@@ -807,19 +1308,30 @@ function renderSignalsTab(container) {
         </div>
       </div>
       <div class="plan-tip">
-        💡 <b>Lời khuyên cho Quang:</b> Cấu trúc nến và EMA đang hỗ trợ vị thế ${isBullish ? 'MUA (LONG)' : 'BÁN (SHORT)'}. Hãy kiên nhẫn đợi giá kiểm tra lại vùng Hỗ trợ/Kháng cự then chốt trước khi bấm lệnh.
+        💡 <b>Lời khuyên cho Quang:</b> Cấu trúc nến và EMA đang hỗ trợ vị thế ${isBullish ? 'MUA (LONG)' : 'BÁN (SHORT)'}. Hãy kiểm tra thêm VZO &amp; OBV trước khi vào lệnh.
       </div>
     </div>
   `;
 }
 
 function renderVzoObvTab(container) {
+  const m = latestAnalysis;
+  const vzoVal = m ? m.vzoNow : 0;
+  const vzoZone = vzoVal >= 65 ? "Quá Mua (+65)" : (vzoVal <= -55 ? "Quá Bán (-55)" : (vzoVal >= 0 ? "Vùng Mua Tích Cực" : "Vùng Bán Suy Yếu"));
+  const vzoColor = vzoVal >= 0 ? "text-green" : "text-red";
+  const vzoHook = m ? (m.vzoHookUp ? "VZO Hook Up (Móc Lên)" : "VZO Hook Down (Móc Xuống)") : "Đang tính...";
+
+  const obvVal = m ? m.obvNow : 0;
+  const obvColor = obvVal >= 0 ? "text-green" : "text-red";
+  const obvHook = m ? (m.obvHookUp && obvVal < 0 ? "XÁC NHẬN CẠN CUNG" : (!m.obvHookUp && obvVal > 0 ? "XÁC NHẬN CẠN CẦU" : "Đang tích lũy dòng tiền")) : "Đang tính...";
+  const trendText = m ? (m.price >= m.ema20 ? "Macro Trend: TĂNG (Trên EMA20)" : "Macro Trend: GIẢM (Dưới EMA20)") : "Đang tải...";
+
   container.innerHTML = `
     <div style="font-size: 14px; font-weight: 800; color: white; display: flex; align-items: center; gap: 8px;">
       <span>🌊</span> <span>PHÂN TÍCH CHUYÊN SÂU: VZO & OBV (${currentSymbol.code})</span>
     </div>
     <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">
-      Bộ đôi chỉ báo đo lường dòng tiền & áp lực mua bán độc quyền của bạn
+      ${liveStatusInfo.isLive ? "Đang tính trực tiếp từ nến thật Online" : "Đang dùng dữ liệu mô phỏng (chưa có Proxy cho mã này)"}
     </div>
 
     <!-- Card VZO Chi Tiết -->
@@ -829,15 +1341,15 @@ function renderVzoObvTab(container) {
       </div>
       <div class="indicator-row">
         <span class="indicator-name">Chỉ số VZO:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">+38.5 (Vùng Mua Tốt)</span>
+        <span class="indicator-status-pill ${vzoColor}" style="background: rgba(8,153,129,0.2);">${vzoVal >= 0 ? "+" : ""}${vzoVal.toFixed(1)} (${vzoZone})</span>
       </div>
       <div class="indicator-row">
         <span class="indicator-name">Trạng thái Móc Câu:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">VZO Hook Up (Móc Lên)</span>
+        <span class="indicator-status-pill ${m && m.vzoHookUp ? 'text-green' : 'text-red'}" style="background: rgba(8,153,129,0.2);">${vzoHook}</span>
       </div>
       <div class="indicator-row">
-        <span class="indicator-name">Bộ Não Supertrend:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">Macro Trend: TĂNG (Bám sát giá)</span>
+        <span class="indicator-name">Xu Hướng Chính:</span>
+        <span class="indicator-status-pill ${m && m.price >= m.ema20 ? 'text-green' : 'text-red'}" style="background: rgba(8,153,129,0.2);">${trendText}</span>
       </div>
       <div class="indicator-row">
         <span class="indicator-name">Vùng Quá Mua / Bán:</span>
@@ -855,18 +1367,14 @@ function renderVzoObvTab(container) {
       </div>
       <div class="indicator-row">
         <span class="indicator-name">Tín hiệu Signal Line:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">+6.24 (Mây Xanh Dương)</span>
+        <span class="indicator-status-pill ${obvColor}" style="background: rgba(8,153,129,0.2);">${obvVal >= 0 ? "+" : ""}${obvVal.toFixed(2)} (${obvVal >= 0 ? "Mây Xanh" : "Mây Đỏ"})</span>
       </div>
       <div class="indicator-row">
         <span class="indicator-name">Nhận diện Cạn Kiệt:</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">XÁC NHẬN CẠN CUNG</span>
-      </div>
-      <div class="indicator-row">
-        <span class="indicator-name">Phân Kỳ Chữ "K":</span>
-        <span class="indicator-status-pill text-green" style="background: rgba(8,153,129,0.2);">K-Bullish (Đáy 1 Phân Kỳ)</span>
+        <span class="indicator-status-pill ${obvColor}" style="background: rgba(8,153,129,0.2);">${obvHook}</span>
       </div>
       <div style="font-size: 11px; color: #a5d6ff; background: rgba(41,98,255,0.08); padding: 8px; border-radius: 6px; margin-top: 8px;">
-        📌 <b>Đặc điểm OBV:</b> Thuật toán Zero-Lag Hook bẻ cong ngay tại cây nến đóng cửa, vẽ chữ K lùi về tọa độ Đáy/Đỉnh 1.
+        📌 <b>Đặc điểm OBV:</b> Thuật toán Zero-Lag Hook bẻ cong ngay tại cây nến đóng cửa, đo lường áp lực dòng tiền mua/bán thực tế.
       </div>
     </div>
 
@@ -911,22 +1419,37 @@ function renderTradingViewTechnicalWidget(containerId, tvSymbol) {
 }
 
 function renderIndicatorsTab(container) {
-  const p = currentSymbol.base_price;
+  const m = latestAnalysis;
+  const p = m ? m.price : (currentSymbol.live_price || currentSymbol.base_price);
   const d = currentSymbol.decimals;
-  const atr = p * 0.012;
-  
+  const atr = m ? m.atr14 : (p * 0.012);
+  const rsi = m ? m.rsi14 : 50;
+  const rsiLabel = rsi >= 70 ? "Quá Mua" : (rsi <= 30 ? "Quá Bán" : (rsi >= 50 ? "Xu hướng Mua" : "Xu hướng Bán"));
+  const rsiClass = rsi >= 50 ? "text-green" : "text-red";
+  const macdBull = m ? (m.macd >= m.macdSignal) : true;
+  const ema20 = m ? m.ema20 : p * 0.992;
+  const ema50 = m ? m.ema50 : p * 0.985;
+  const ema200 = m ? m.ema200 : p * 0.965;
+  const bbUpper = m ? m.bbUpper : (p + 2 * atr);
+  const bbLower = m ? m.bbLower : (p - 2 * atr);
+  const piv = m ? m.pivots : {
+    r3: p + 2.5 * atr, r2: p + 1.8 * atr, r1: p + 0.9 * atr,
+    p,
+    s1: p - 0.9 * atr, s2: p - 1.8 * atr, s3: p - 2.5 * atr
+  };
+
   container.innerHTML = `
     <div style="font-size: 12px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">
       📐 MA TRẬN CHỈ SỐ KỸ THUẬT (${currentSymbol.code})
     </div>
     <table class="indicators-table">
-      <tr><td class="td-label">RSI (14)</td><td class="td-val text-green">58.4 (Xu hướng Mua)</td></tr>
-      <tr><td class="td-label">MACD (12, 26, 9)</td><td class="td-val text-green">Cắt lên Signal (+)</td></tr>
-      <tr><td class="td-label">EMA 20</td><td class="td-val">${(p * 0.992).toFixed(d)}</td></tr>
-      <tr><td class="td-label">EMA 50</td><td class="td-val">${(p * 0.985).toFixed(d)}</td></tr>
-      <tr><td class="td-label">EMA 200 (Dài hạn)</td><td class="td-val">${(p * 0.965).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Bollinger Band Trên</td><td class="td-val">${(p + 2 * atr).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Bollinger Band Dưới</td><td class="td-val">${(p - 2 * atr).toFixed(d)}</td></tr>
+      <tr><td class="td-label">RSI (14)</td><td class="td-val ${rsiClass}">${rsi.toFixed(1)} (${rsiLabel})</td></tr>
+      <tr><td class="td-label">MACD (12, 26, 9)</td><td class="td-val ${macdBull ? 'text-green' : 'text-red'}">${macdBull ? 'Trên Signal (+)' : 'Dưới Signal (-)'}</td></tr>
+      <tr><td class="td-label">EMA 20</td><td class="td-val">${ema20.toFixed(d)}</td></tr>
+      <tr><td class="td-label">EMA 50</td><td class="td-val">${ema50.toFixed(d)}</td></tr>
+      <tr><td class="td-label">EMA 200 (Dài hạn)</td><td class="td-val">${ema200.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Bollinger Band Trên</td><td class="td-val">${bbUpper.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Bollinger Band Dưới</td><td class="td-val">${bbLower.toFixed(d)}</td></tr>
       <tr><td class="td-label">Độ biến động ATR (14)</td><td class="td-val">${atr.toFixed(d)}</td></tr>
     </table>
     
@@ -934,13 +1457,13 @@ function renderIndicatorsTab(container) {
       🎯 CÁC MỨC CẢN PIVOT POINTS
     </div>
     <table class="indicators-table">
-      <tr><td class="td-label">Kháng cự 3 (R3)</td><td class="td-val" style="color: var(--color-red);">${(p + 2.5 * atr).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Kháng cự 2 (R2)</td><td class="td-val" style="color: var(--color-red);">${(p + 1.8 * atr).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Kháng cự 1 (R1)</td><td class="td-val" style="color: var(--color-red);">${(p + 0.9 * atr).toFixed(d)}</td></tr>
-      <tr style="background: rgba(41, 98, 255, 0.1);"><td class="td-label" style="color: #38bdf8; font-weight: 700;">⭐ ĐIỂM XOAY PIVOT</td><td class="td-val" style="color: #38bdf8;">${p.toFixed(d)}</td></tr>
-      <tr><td class="td-label">Hỗ trợ 1 (S1)</td><td class="td-val" style="color: var(--color-green);">${(p - 0.9 * atr).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Hỗ trợ 2 (S2)</td><td class="td-val" style="color: var(--color-green);">${(p - 1.8 * atr).toFixed(d)}</td></tr>
-      <tr><td class="td-label">Hỗ trợ 3 (S3)</td><td class="td-val" style="color: var(--color-green);">${(p - 2.5 * atr).toFixed(d)}</td></tr>
+      <tr><td class="td-label">Kháng cự 3 (R3)</td><td class="td-val" style="color: var(--color-red);">${piv.r3.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Kháng cự 2 (R2)</td><td class="td-val" style="color: var(--color-red);">${piv.r2.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Kháng cự 1 (R1)</td><td class="td-val" style="color: var(--color-red);">${piv.r1.toFixed(d)}</td></tr>
+      <tr style="background: rgba(41, 98, 255, 0.1);"><td class="td-label" style="color: #38bdf8; font-weight: 700;">⭐ ĐIỂM XOAY PIVOT</td><td class="td-val" style="color: #38bdf8;">${piv.p.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Hỗ trợ 1 (S1)</td><td class="td-val" style="color: var(--color-green);">${piv.s1.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Hỗ trợ 2 (S2)</td><td class="td-val" style="color: var(--color-green);">${piv.s2.toFixed(d)}</td></tr>
+      <tr><td class="td-label">Hỗ trợ 3 (S3)</td><td class="td-val" style="color: var(--color-green);">${piv.s3.toFixed(d)}</td></tr>
     </table>
   `;
 }
@@ -1073,13 +1596,21 @@ function handleAddCustomSymbol() {
   if (!code) return;
   const tvSym = prompt("Nhập mã TradingView (VD: BINANCE:SOLUSDT hoặc FX:AUDUSD):");
   if (!tvSym) return;
+  const yfSym = prompt("Nhập mã Yahoo Finance nếu có (VD: SOL-USD, AUDUSD=X, để trống nếu dùng Binance):", "") || "";
   const name = prompt("Tên mô tả:", code) || code;
-  
+
+  const trimmedTv = tvSym.trim();
+  const binanceSym = trimmedTv.toUpperCase().startsWith("BINANCE:")
+    ? trimmedTv.split(":")[1].toUpperCase()
+    : "";
+
   const newObj = {
     code: code.toUpperCase().trim(),
     name: name.trim(),
     category: "Tùy chọn",
-    tv_symbol: tvSym.trim(),
+    tv_symbol: trimmedTv,
+    yf_symbol: yfSym.trim() || undefined,
+    binance_symbol: binanceSym || undefined,
     icon: "📌",
     base_price: 100.0,
     decimals: 2,
@@ -1090,7 +1621,80 @@ function handleAddCustomSymbol() {
   localStorage.setItem("tq_custom_symbols", JSON.stringify(customSymbols));
   renderWatchlist();
   selectSymbol(newObj);
+  refreshWatchlistLiveQuotes();
   alert(`✅ Đã thêm mã ${newObj.code} vào danh mục theo dõi của bạn!`);
+}
+
+// 12B. QUẢN LÝ MODAL NGUỒN DỮ LIỆU THẬT (CLOUDFLARE WORKER / LOCAL PROXY)
+function openDataModal() {
+  const modal = document.getElementById("data_modal");
+  if (!modal) return;
+  modal.style.display = "flex";
+  const input = document.getElementById("yf_proxy_input");
+  const preview = document.getElementById("worker_code_preview");
+  const statusEl = document.getElementById("data_proxy_status");
+  if (input) input.value = getSavedProxyUrl();
+  if (preview) preview.textContent = CLOUDFLARE_WORKER_CODE;
+  if (statusEl) {
+    if (getSavedProxyUrl()) {
+      statusEl.innerHTML = `<span style="color:#00e676;">✅ Đang dùng Cloudflare Worker: ${getSavedProxyUrl()}</span>`;
+    } else if (isLocalPythonServer()) {
+      statusEl.innerHTML = `<span style="color:#00e676;">✅ Đang chạy máy chủ Python nội bộ (/api/yf) cho toàn bộ 8 mã.</span>`;
+    } else {
+      statusEl.innerHTML = `<span style="color:#f59e0b;">⚠️ Chưa gắn Worker URL: Crypto (Binance) đang chạy Live; Vàng/Dầu/Forex/Chỉ số cần Worker URL để lấy giá thật trên GitHub Pages.</span>`;
+    }
+  }
+}
+
+function closeDataModal() {
+  const modal = document.getElementById("data_modal");
+  if (modal) modal.style.display = "none";
+}
+
+async function saveDataProxyUrl() {
+  const input = document.getElementById("yf_proxy_input");
+  const statusEl = document.getElementById("data_proxy_status");
+  if (!input) return;
+
+  const raw = input.value.trim().replace(/\/+$/, "");
+  if (!raw || !/^https?:\/\/.+/i.test(raw)) {
+    if (statusEl) statusEl.innerHTML = `<span style="color:#f23645;">❌ Vui lòng nhập URL hợp lệ bắt đầu bằng https://</span>`;
+    return;
+  }
+
+  if (statusEl) statusEl.innerHTML = `<span style="color:#38bdf8;">⏳ Đang kiểm tra kết nối tới ${raw} với mã XAUUSD (GC=F)...</span>`;
+  localStorage.setItem("tq_yf_proxy_url", raw);
+
+  try {
+    const res = await fetchYahooBars("GC=F", "60");
+    if (res && res.bars && res.bars.length) {
+      const last = res.bars[res.bars.length - 1].close;
+      if (statusEl) statusEl.innerHTML = `<span style="color:#00e676;">✅ Kết nối thành công! Giá XAUUSD thật hiện tại: ${last.toFixed(2)}</span>`;
+      loadRealMarketFeedForActiveSymbol();
+      refreshWatchlistLiveQuotes();
+    } else {
+      throw new Error("Không đọc được dữ liệu nến");
+    }
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<span style="color:#f23645;">❌ Không kết nối được Worker (${err.message}). Kiểm tra lại URL hoặc mã Worker.</span>`;
+  }
+}
+
+function clearDataProxyUrl() {
+  localStorage.removeItem("tq_yf_proxy_url");
+  const input = document.getElementById("yf_proxy_input");
+  const statusEl = document.getElementById("data_proxy_status");
+  if (input) input.value = "";
+  if (statusEl) statusEl.innerHTML = `<span style="color:#94a3b8;">Đã xóa Worker URL.</span>`;
+  loadRealMarketFeedForActiveSymbol();
+}
+
+function copyWorkerCode() {
+  navigator.clipboard.writeText(CLOUDFLARE_WORKER_CODE).then(() => {
+    alert("✅ Đã copy mã Cloudflare Worker! Hãy vào dash.cloudflare.com -> Workers & Pages -> Create Worker -> dán vào và Deploy.");
+  }).catch(() => {
+    prompt("Vui lòng copy đoạn mã dưới đây:", CLOUDFLARE_WORKER_CODE);
+  });
 }
 
 
@@ -1468,6 +2072,9 @@ window.addEventListener("DOMContentLoaded", () => {
   renderTradingViewChart();
   renderSignalsAndIntelligence();
   renderBottomTickerTape();
+  loadRealMarketFeedForActiveSymbol();
+  refreshWatchlistLiveQuotes();
+  watchlistPollTimer = setInterval(refreshWatchlistLiveQuotes, 6000);
   
   const pwdInput = document.getElementById("lock_password_input");
   if (pwdInput) {
@@ -1479,7 +2086,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // Tự động resize canvas khi thay đổi kích thước cửa sổ
   window.addEventListener("resize", () => {
     if (activeChartView === "vzo_obv") {
-      renderVzoObvCanvases();
+      redrawVzoObvCanvasesOnly();
     }
   });
 });
