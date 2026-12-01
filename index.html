@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TRADE QUANG | Pro TradingView Terminal (VZO & OBV Integrated)</title>
+  <meta name="description" content="Hệ thống theo dõi và phân tích thị trường chuyên nghiệp dành cho Trader. XAUUSD, USOIL, EURUSD, USTEC, BTCUSD. Tích hợp chỉ báo độc quyền VZO và OBV-MACD Zero Lag.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📈</text></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- 1. TOP HEADER BAR -->
+  <header class="top-header">
+    <div class="brand-section">
+      <div class="brand-logo">
+        <span class="brand-icon">📈</span>
+        <span>TRADE QUANG</span>
+      </div>
+      <div class="live-indicator">
+        <div class="pulse-dot"></div>
+        <span>TRỰC TIẾP</span>
+      </div>
+      
+      <!-- Chuyển đổi chế độ xem biểu đồ -->
+      <div class="view-mode-group">
+        <button class="view-btn active" id="btn_view_tv" onclick="switchChartView('tradingview')">
+          🌐 TradingView Pro
+        </button>
+        <button class="view-btn" id="btn_view_subcharts" onclick="switchChartView('vzo_obv')">
+          ⚡ Biểu Đồ Kèm VZO & OBV
+        </button>
+        <button class="view-btn" id="btn_view_deep" onclick="switchChartView('deep_dive')">
+          🔬 Phân Tích Chuyên Sâu
+        </button>
+      </div>
+    </div>
+
+    <!-- Bộ chuyển đổi khung thời gian (Timeframes) -->
+    <div class="timeframe-group">
+      <button class="tf-btn" data-tf="1" onclick="setTimeframe('1')">1m</button>
+      <button class="tf-btn" data-tf="5" onclick="setTimeframe('5')">5m</button>
+      <button class="tf-btn" data-tf="15" onclick="setTimeframe('15')">15m</button>
+      <button class="tf-btn active" data-tf="60" onclick="setTimeframe('60')">1H</button>
+      <button class="tf-btn" data-tf="240" onclick="setTimeframe('240')">4H</button>
+      <button class="tf-btn" data-tf="D" onclick="setTimeframe('D')">1D</button>
+      <button class="tf-btn" data-tf="W" onclick="setTimeframe('W')">1W</button>
+    </div>
+
+    <!-- Nút chức năng góc phải -->
+    <div class="header-actions">
+      <button class="action-btn action-btn-vip" onclick="openPineModal()" title="Xem mã và hướng dẫn 2 chỉ báo độc quyền">
+        <span>⭐</span> Mã 2 Chỉ Báo VIP
+      </button>
+      <button class="action-btn" onclick="handleAddCustomSymbol()" title="Thêm mã mới">
+        <span>➕</span> Thêm Mã
+      </button>
+      <button class="action-btn" onclick="handleChangePassword()" title="Đổi mật khẩu">
+        <span>⚙️</span> Đổi MK
+      </button>
+      <button class="action-btn" onclick="handleLockScreen()" title="Khóa màn hình">
+        <span>🔒</span> Khóa
+      </button>
+    </div>
+  </header>
+
+  <!-- 2. KHU VỰC LÀM VIỆC CHÍNH (MAIN WORKSPACE) -->
+  <main class="main-workspace">
+    
+    <!-- CỘT DỌC BÊN TRÁI: WATCHLIST MÃ GIAO DỊCH -->
+    <aside class="left-watchlist">
+      <div class="watchlist-header">
+        <span class="watchlist-title">🎯 MÃ GIAO DỊCH</span>
+        <span style="font-size: 11px; color: var(--color-green); font-weight: 700;">PRO WATCHLIST</span>
+      </div>
+
+      <!-- Phân loại danh mục -->
+      <div class="watchlist-categories">
+        <button class="cat-pill active" data-cat="all" onclick="filterCategory('all')">Tất cả</button>
+        <button class="cat-pill" data-cat="Hàng hóa" onclick="filterCategory('Hàng hóa')">Hàng hóa</button>
+        <button class="cat-pill" data-cat="Forex" onclick="filterCategory('Forex')">Forex</button>
+        <button class="cat-pill" data-cat="Crypto" onclick="filterCategory('Crypto')">Crypto</button>
+        <button class="cat-pill" data-cat="Chỉ số" onclick="filterCategory('Chỉ số')">Chỉ số</button>
+      </div>
+
+      <!-- Danh sách mã -->
+      <div class="symbols-list" id="watchlist_symbols">
+        <!-- Render động qua JavaScript -->
+      </div>
+    </aside>
+
+    <!-- TRUNG TÂM: KHU VỰC BIỂU ĐỒ -->
+    <section class="center-chart">
+      <!-- 1. Biểu đồ TradingView Live Widget -->
+      <div id="tradingview_widget_container"></div>
+
+      <!-- 2. Biểu đồ Tích hợp Nến + VZO + OBV Trực Tiếp -->
+      <div id="integrated_indicators_container">
+        <!-- Pane 1: Nến Nhật & Supertrend (50% chiều cao) -->
+        <div class="subchart-pane" style="height: 52%;" id="pane_price">
+          <div class="subchart-title-tag">
+            <span>📈</span> <span id="label_price_chart">XAUUSD — Nến Nhật & Supertrend</span>
+          </div>
+          <canvas id="canvas_price" style="width: 100%; height: 100%;"></canvas>
+        </div>
+
+        <!-- Pane 2: VZO Khối lượng ĐT [Supertrend Sync] (24% chiều cao) -->
+        <div class="subchart-pane" style="height: 24%;" id="pane_vzo">
+          <div class="subchart-title-tag" style="border-color: #089981;">
+            <span>🌊</span> <span>VZO Khối lượng ĐT [Supertrend Sync] (+65 Quá Mua / -55 Quá Bán / 0.0)</span>
+          </div>
+          <canvas id="canvas_vzo" style="width: 100%; height: 100%;"></canvas>
+        </div>
+
+        <!-- Pane 3: OBV Áp lực ĐT [Zero Lag] (24% chiều cao) -->
+        <div class="subchart-pane" style="height: 24%;" id="pane_obv">
+          <div class="subchart-title-tag" style="border-color: #2962ff;">
+            <span>📊</span> <span>OBV Áp lực ĐT [Zero Lag] (Mây Xanh/Đỏ Đo Lường Áp Lực Dòng Tiền)</span>
+          </div>
+          <canvas id="canvas_obv" style="width: 100%; height: 100%;"></canvas>
+        </div>
+      </div>
+
+      <!-- 3. Khu vực Phân Tích Chuyên Sâu Vĩ Mô & Dòng Tiền Tổ Chức -->
+      <div id="deep_dive_container">
+        <!-- Render động qua JavaScript -->
+      </div>
+    </section>
+
+    <!-- CỘT BÊN PHẢI: TÍN HIỆU ĐỊNH LƯỢNG & ĐỒNG HỒ PHÂN TÍCH -->
+    <aside class="right-dock">
+      <div class="dock-content" id="dock_content_area">
+        <!-- Nội dung tab render động qua JavaScript -->
+      </div>
+
+      <!-- Thanh chuyển Tab bên phải -->
+      <nav class="dock-tab-nav">
+        <button class="dock-tab-btn active" data-tab="signals" onclick="switchDockTab('signals')" title="Tín hiệu Xu Hướng & Kế Hoạch Trade">
+          🎯
+        </button>
+        <button class="dock-tab-btn" data-tab="vzo_obv" onclick="switchDockTab('vzo_obv')" title="Ma Trận Chỉ Báo VZO & OBV">
+          🌊
+        </button>
+        <button class="dock-tab-btn" data-tab="gauge" onclick="switchDockTab('gauge')" title="Đồng Hồ Phân Tích TradingView">
+          🧭
+        </button>
+        <button class="dock-tab-btn" data-tab="indicators" onclick="switchDockTab('indicators')" title="Chỉ Số Kỹ Thuật & Pivot Points">
+          📐
+        </button>
+        <button class="dock-tab-btn" data-tab="calendar" onclick="switchDockTab('calendar')" title="Lịch Kinh Tế Quốc Tế">
+          📅
+        </button>
+        <button class="dock-tab-btn" data-tab="news" onclick="switchDockTab('news')" title="Tin Tức Thị Trường">
+          📰
+        </button>
+      </nav>
+    </aside>
+
+  </main>
+
+  <!-- 3. BĂNG CHUYỀN GIÁ CHẠY ĐÁY TRANG (TICKER TAPE) -->
+  <footer class="bottom-ticker" id="bottom_ticker_container"></footer>
+
+  <!-- 4. MODAL KHÓA MẬT KHẨU BẢO MẬT (LOCK SCREEN OVERLAY) -->
+  <div class="lock-overlay" id="lock_overlay">
+    <div class="lock-card">
+      <div class="lock-icon">📈🔐</div>
+      <div class="lock-title">TRADE QUANG</div>
+      <div style="display: inline-block; padding: 4px 12px; background: rgba(8, 153, 129, 0.15); color: #089981; border: 1px solid rgba(8, 153, 129, 0.4); border-radius: 20px; font-size: 11px; font-weight: 700; margin: 10px 0;">
+        HỆ THỐNG GIAO DỊCH ĐỘC QUYỀN
+      </div>
+      <div class="lock-desc">
+        Vui lòng nhập mật khẩu để truy cập bảng điều khiển TradingView Pro.
+      </div>
+      <div class="lock-input-group">
+        <input type="password" id="lock_password_input" class="lock-input" placeholder="Nhập mật khẩu truy cập..." autofocus>
+        <div class="lock-error" id="lock_error_msg"></div>
+      </div>
+      <button class="lock-btn" onclick="handleUnlock()">🚀 MỞ KHÓA TERMINAL</button>
+      <div style="font-size: 12px; color: #64748B; margin-top: 20px;">
+        Mật khẩu mặc định: <b>tbk1102</b><br>
+        <i>(Sau khi vào bạn có thể đổi mật khẩu riêng ở góc trên)</i>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. MODAL 2 CHỈ BÁO PINE SCRIPT (VZO & OBV) -->
+  <div class="lock-overlay" id="pine_modal" style="display: none;">
+    <div class="pine-modal-card">
+      <div class="pine-modal-header">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 22px;">⭐</span>
+          <div>
+            <div style="font-size: 16px; font-weight: 800; color: white;">2 CHỈ BÁO ĐỘC QUYỀN: VZO & OBV MACD</div>
+            <div style="font-size: 11px; color: #00e5ff;">Mã nguồn Pine Script sẵn sàng cài vào TradingView</div>
+          </div>
+        </div>
+        <button class="action-btn" onclick="closePineModal()" style="padding: 4px 10px;">✕ Đóng</button>
+      </div>
+
+      <!-- Tab chọn mã VZO / OBV -->
+      <div class="pine-tabs-nav">
+        <button class="pine-tab-btn active" id="tab_pine_vzo" onclick="switchPineTab('vzo')">
+          🌊 VZO Khối lượng ĐT [Supertrend Sync]
+        </button>
+        <button class="pine-tab-btn" id="tab_pine_obv" onclick="switchPineTab('obv')">
+          📊 OBV Áp lực ĐT [Zero Lag MACD]
+        </button>
+      </div>
+
+      <div class="pine-modal-body">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <span id="pine_desc" style="font-size: 12px; color: #94a3b8; font-weight: 600;">
+            Pine Script v6 — Tự động nhận diện Phân kỳ Đỉnh Đáy, Vùng Rũ hàng & Supertrend
+          </span>
+          <button class="action-btn" onclick="copyCurrentPineScript()" style="background: #2962ff; border-color: #2962ff; color: white; padding: 6px 14px;">
+            📋 COPY MÃ PINE SCRIPT
+          </button>
+        </div>
+
+        <div class="code-preview-box" id="pine_code_preview"></div>
+
+        <div class="guide-step-box">
+          <div style="font-weight: 800; color: #00e5ff; margin-bottom: 6px;">
+            💡 HƯỚNG DẪN 3 BƯỚC ĐƯA VÀO TRADINGVIEW TRONG 30 GIÂY:
+          </div>
+          <div><b>Bước 1:</b> Bấm nút <b>"COPY MÃ PINE SCRIPT"</b> ở trên.</div>
+          <div><b>Bước 2:</b> Mở trang web TradingView của bạn (trên máy tính hoặc iPad/điện thoại). Ở góc dưới cùng màn hình TradingView, bấm vào tab <b>"Pine Editor" (Trình soạn thảo Pine)</b>.</div>
+          <div><b>Bước 3:</b> Dán mã vừa copy vào rồi bấm <b>"Thêm vào biểu đồ" (Add to chart)</b> và bấm <b>"Lưu" (Save)</b>.</div>
+          <div style="color: #089981; margin-top: 4px; font-weight: 700;">
+            ✅ Xong! Cả 2 chỉ báo sẽ hiển thị vĩnh viễn trên biểu đồ TradingView của bạn và tự động đồng bộ trên mọi thiết bị!
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Nạp thư viện TradingView chính thức -->
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <!-- Nạp mã nguồn 2 chỉ báo Pine Script -->
+  <script src="indicators_code.js"></script>
+  <!-- Nạp logic điều khiển ứng dụng -->
+  <script src="app.js"></script>
+</body>
+</html>
