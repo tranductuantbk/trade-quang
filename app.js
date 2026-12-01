@@ -616,6 +616,9 @@ function updateMarketStateFromBars(symbolObj, bars, sourceLabel, isLive, changeP
     redrawVzoObvCanvasesOnly();
   } else {
     updateDataBadgeUI();
+    if (activeChartView === "deep_dive") {
+      updateDeepDiveLiveStrip();
+    }
   }
 
   renderWatchlist();
@@ -1643,347 +1646,536 @@ function copyWorkerCode() {
 
 
 // ============================================================
-// 14. TRUNG TÂM PHÂN TÍCH CHUYÊN SÂU VĨ MÔ & DÒNG TIỀN TỔ CHỨC
+// 14. TRUNG TÂM PHÂN TÍCH CHUYÊN SÂU (2 CHIỀU TĂNG / GIẢM + BẢNG MA TRẬN)
 // ============================================================
-function renderDeepDive() {
-  const container = document.getElementById("deep_dive_container");
-  if (!container) return;
-  
-  if (currentSymbol.code === "XAUUSD") {
-    renderGoldDeepDive(container);
-  } else {
-    renderGenericDeepDive(container, currentSymbol);
+const DEEP_DIVE_PROFILES = {
+  XAUUSD: {
+    title: "XAUUSD — PHÂN TÍCH CHUYÊN SÂU ĐỘNG LỰC TĂNG & HẠ GIÁ VÀNG",
+    subtitle: "Tổng hợp các yếu tố vĩ mô, lãi suất, dòng tiền tổ chức và địa chính trị quyết định xu hướng giá Vàng thế giới.",
+    focusBadge: "⚖️ Trọng tâm: DXY • Lợi suất US10Y • Fed • ETF SPDR",
+    bullDrivers: [
+      {
+        title: "1. Đồng USD (DXY) suy yếu",
+        weight: "25%",
+        desc: "Vàng định giá bằng USD. Khi DXY giảm, giá vàng trở nên rẻ hơn với nhà đầu tư ngoài Mỹ, kích thích lực mua toàn cầu."
+      },
+      {
+        title: "2. Fed hạ lãi suất & Lợi suất thực 10Y giảm",
+        weight: "25%",
+        desc: "Vàng không trả lãi định kỳ. Khi lãi suất và lợi suất trái phiếu Mỹ đi xuống, chi phí cơ hội giữ vàng giảm mạnh -> dòng tiền chảy vào vàng."
+      },
+      {
+        title: "3. Ngân hàng Trung ương & Quỹ ETF (GLD) gom ròng",
+        weight: "20%",
+        desc: "Các NHTW (PBOC, Ấn Độ, Ba Lan...) và quỹ SPDR mua ròng tạo lực cầu nền bền vững, đỡ giá khi thị trường rung lắc."
+      },
+      {
+        title: "4. Lạm phát neo cao & Nợ công Mỹ phình to",
+        weight: "15%",
+        desc: "Khi CPI/Core PCE dai dẳng hoặc nợ công tăng nhanh, nhà đầu tư dùng vàng để phòng ngừa rủi ro mất giá tiền pháp định."
+      },
+      {
+        title: "5. Bất ổn địa chính trị & Rủi ro hệ thống tài chính",
+        weight: "15%",
+        desc: "Chiến sự leo thang, khủng hoảng ngân hàng hoặc chiến tranh thương mại kích hoạt dòng tiền trú ẩn an toàn (Safe Haven)."
+      }
+    ],
+    bearDrivers: [
+      {
+        title: "1. Đồng USD (DXY) tăng vọt",
+        weight: "25%",
+        desc: "DXY bứt phá mạnh (ví dụ nhờ dữ liệu kinh tế Mỹ vượt kỳ vọng) thường tạo lực cản trực tiếp kéo XAUUSD điều chỉnh."
+      },
+      {
+        title: "2. Fed giữ lãi suất cao lâu hơn / Lợi suất US10Y tăng",
+        weight: "25%",
+        desc: "Trái phiếu chính phủ Mỹ mang lại lợi suất hấp dẫn hơn sẽ hút vốn ra khỏi vàng, gây áp lực bán ngắn và trung hạn."
+      },
+      {
+        title: "3. Lạm phát hạ nhiệt nhanh & Tâm lý Risk-on",
+        weight: "20%",
+        desc: "Khi kinh tế hạ cánh mềm và chứng khoán (SPX500, USTEC) bùng nổ, dòng tiền rời tài sản trú ẩn sang tài sản rủi ro."
+      },
+      {
+        title: "4. Quỹ ETF xả hàng & Chốt lời quá mua vùng đỉnh",
+        weight: "15%",
+        desc: "Khi vị thế Long đòn bẩy quá đông hoặc SPDR bán ròng liên tiếp, các nhịp quét thanh khoản có thể khiến vàng giảm sâu nhanh."
+      },
+      {
+        title: "5. Địa chính trị hạ nhiệt bất ngờ",
+        weight: "15%",
+        desc: "Tin thỏa thuận ngừng bắn hoặc giảm căng thẳng khu vực làm phần bù rủi ro (Risk Premium) trong giá vàng rút ra nhanh chóng."
+      }
+    ],
+    tableRows: [
+      {
+        factor: "Sức mạnh USD (Chỉ số DXY)",
+        weight: "25%",
+        bullWhen: "DXY suy yếu, gãy hỗ trợ / xu hướng giảm trên H4-D1.",
+        bearWhen: "DXY bứt phá tăng mạnh, vượt kháng cự kỹ thuật.",
+        watch: "TVC:DXY (Nghịch biến mạnh)",
+        impact: "Rất mạnh",
+        impactClass: "dd-impact-critical"
+      },
+      {
+        factor: "Chính sách Fed & Lợi suất thực 10Y",
+        weight: "25%",
+        bullWhen: "Fed phát tín hiệu cắt giảm lãi suất (Dovish), US10Y giảm.",
+        bearWhen: "Fed diều hâu (Hawkish), trì hoãn hạ lãi suất, US10Y tăng.",
+        watch: "FOMC, Phát biểu Chủ tịch Fed, US10Y",
+        impact: "Rất mạnh",
+        impactClass: "dd-impact-critical"
+      },
+      {
+        factor: "Dữ liệu Kinh tế & Lạm phát Mỹ",
+        weight: "15%",
+        bullWhen: "NFP yếu hơn dự báo, thất nghiệp tăng, lạm phát dai dẳng khi kinh tế chậm.",
+        bearWhen: "NFP/GDP Mỹ quá khỏe, lạm phát giảm đẹp giúp Fed tự tin giữ USD mạnh.",
+        watch: "CPI, Core PCE, Non-Farm Payrolls, PMI",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Dòng tiền Tổ chức (ETF GLD & NHTW)",
+        weight: "15%",
+        bullWhen: "SPDR GLD tăng trữ lượng vàng, NHTW tiếp tục mua ròng.",
+        bearWhen: "SPDR GLD bán ròng nhiều phiên liên tiếp.",
+        watch: "AMEX:GLD, Báo cáo World Gold Council",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Địa chính trị & Trú ẩn an toàn",
+        weight: "10%",
+        bullWhen: "Xung đột leo thang, căng thẳng thương mại / thuế quan.",
+        bearWhen: "Đàm phán hòa bình tiến triển, thị trường quay lại ưa rủi ro.",
+        watch: "Tin tức Trung Đông, Nga-Ukraine, Thuế quan",
+        impact: "Mạnh (Đột biến)",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Cấu trúc Kỹ thuật (VZO, OBV & EMA)",
+        weight: "10%",
+        bullWhen: "Giá giữ trên EMA20/50, VZO móc lên, OBV mây xanh / cạn cung.",
+        bearWhen: "Giá mất EMA50, phân kỳ đỉnh, VZO móc xuống từ vùng quá mua (+65).",
+        watch: "Tab Biểu Đồ VZO & OBV + Pivot S1/R1",
+        impact: "Trung bình",
+        impactClass: "dd-impact-medium"
+      }
+    ],
+    widgets: [
+      { id: "dd_widget_1", title: "💵 Chỉ Số USD (DXY) — Đối Trọng Nghịch Biến Với Vàng", symbol: "TVC:DXY", note: "DXY giảm thường hỗ trợ XAUUSD tăng; DXY tăng mạnh thường đè XAUUSD." },
+      { id: "dd_widget_2", title: "🐋 Quỹ ETF Vàng SPDR (GLD) — Nhiệt Kế Dòng Tiền Phố Wall", symbol: "AMEX:GLD", note: "Theo dõi xu hướng dòng vốn tổ chức nắm giữ vàng vật chất." }
+    ],
+    checklist: [
+      "Kiểm tra DXY và lịch tin Mỹ (CPI / Non-Farm / FOMC) trong ngày trước khi mở lệnh.",
+      "Thuận xu hướng: Chỉ ưu tiên BUY khi giá trên EMA20/50 + VZO móc lên hoặc OBV xác nhận cạn cung.",
+      "Quản trị rủi ro: Không giữ lệnh đòn bẩy lớn sát giờ ra tin đỏ, luôn đặt Stop Loss theo ATR."
+    ]
+  },
+
+  BTCUSD: {
+    title: "BTCUSD — PHÂN TÍCH CHUYÊN SÂU ĐỘNG LỰC TĂNG & HẠ GIÁ BITCOIN",
+    subtitle: "Tổng hợp dòng vốn Spot ETF, thanh khoản toàn cầu (M2/Fed), dữ liệu On-chain, đòn bẩy phái sinh và chu kỳ cung cầu Bitcoin.",
+    focusBadge: "⚖️ Trọng tâm: Spot ETF Flow • Thanh khoản USD • Funding/OI",
+    bullDrivers: [
+      {
+        title: "1. Dòng tiền vào Spot Bitcoin ETF (IBIT, FBTC...)",
+        weight: "25%",
+        desc: "Các quỹ Phố Wall mua ròng hàng trăm triệu USD mỗi ngày tạo lực cầu giao ngay liên tục, trực tiếp hút nguồn cung trên thị trường."
+      },
+      {
+        title: "2. Thanh khoản toàn cầu (M2) mở rộng & Fed hạ lãi suất",
+        weight: "25%",
+        desc: "Bitcoin cực nhạy với thanh khoản USD. Khi Fed nới lỏng và DXY giảm, dòng vốn đầu cơ rủi ro (Risk-on) đổ mạnh vào Crypto."
+      },
+      {
+        title: "3. Nguồn cung sàn cạn kiệt & Hậu Halving",
+        weight: "15%",
+        desc: "Lượng BTC phát hành mới giảm sau Halving kết hợp xu hướng rút BTC về ví lạnh khiến lượng bán sẵn trên sàn ít đi (Supply Shock)."
+      },
+      {
+        title: "4. Chính sách thân thiện & Doanh nghiệp tích trữ BTC",
+        weight: "15%",
+        desc: "Khung pháp lý rõ ràng hoặc các tập đoàn lớn đưa Bitcoin vào bảng cân đối kế toán giúp củng cố niềm tin dài hạn."
+      },
+      {
+        title: "5. Short Squeeze & Đồng thuận dòng tiền VZO/OBV",
+        weight: "20%",
+        desc: "Khi giá phá kháng cự mạnh lúc phe Short đông đúc, lệnh thanh lý dây chuyền đẩy BTC tăng dựng đứng trong thời gian ngắn."
+      }
+    ],
+    bearDrivers: [
+      {
+        title: "1. Spot Bitcoin ETF bị rút vốn ròng (Outflow)",
+        weight: "25%",
+        desc: "Khi các quỹ ETF bị rút tiền nhiều phiên liên tiếp, tổ chức buộc phải bán BTC ra thị trường, làm suy yếu tâm lý toàn thị trường."
+      },
+      {
+        title: "2. Fed thắt chặt / Lạm phát bật tăng (DXY & US10Y tăng)",
+        weight: "25%",
+        desc: "Thanh khoản USD bị thu hẹp khiến nhà đầu tư ưu tiên bán các tài sản biến động cao như Crypto đầu tiên."
+      },
+      {
+        title: "3. Cá voi, Thợ đào hoặc Chính phủ xả BTC lên sàn",
+        weight: "15%",
+        desc: "Lượng lớn BTC chuyển lên sàn giao dịch (Exchange Inflow tăng vọt) thường báo hiệu áp lực chốt lời hoặc bán thanh lý."
+      },
+      {
+        title: "4. Quá nóng đòn bẩy (Funding Rate cao & Long Squeeze)",
+        weight: "20%",
+        desc: "Open Interest và Funding Rate tăng quá cao cho thấy quá nhiều người dùng đòn bẩy Long -> dễ bị quét rũ hàng giảm sốc 5–15%."
+      },
+      {
+        title: "5. Rủi ro pháp lý, thuế hoặc sự cố bảo mật sàn",
+        weight: "15%",
+        desc: "Tin kiện tụng từ cơ quan quản lý, siết giao dịch hoặc tin hack sàn lớn gây bán tháo hoảng loạn ngắn hạn."
+      }
+    ],
+    tableRows: [
+      {
+        factor: "Dòng tiền Spot Bitcoin ETF (Mỹ)",
+        weight: "25%",
+        bullWhen: "Net Inflow dương liên tục (BlackRock IBIT, Fidelity FBTC gom mạnh).",
+        bearWhen: "Net Outflow âm nhiều ngày liên tiếp.",
+        watch: "NASDAQ:IBIT, Thống kê Spot ETF Flow hàng ngày",
+        impact: "Rất mạnh",
+        impactClass: "dd-impact-critical"
+      },
+      {
+        factor: "Thanh khoản USD, Lãi suất Fed & DXY",
+        weight: "25%",
+        bullWhen: "Cung tiền M2 tăng, Fed hạ lãi suất, DXY & US10Y suy yếu.",
+        bearWhen: "Fed giữ lãi suất cao, DXY tăng mạnh, chứng khoán công nghệ bán tháo.",
+        watch: "TVC:DXY, US10Y, CPI/FOMC, USTEC (tương quan cùng chiều)",
+        impact: "Rất mạnh",
+        impactClass: "dd-impact-critical"
+      },
+      {
+        factor: "Phái sinh (Funding Rate & Open Interest)",
+        weight: "15%",
+        bullWhen: "OI tăng cùng giá tăng, Funding cân bằng hoặc âm (dễ Short Squeeze).",
+        bearWhen: "Funding Rate quá dương (>0.05%) + giá chững -> nguy cơ Long Squeeze.",
+        watch: "Funding Rate, Tổng Open Interest, Bản đồ thanh lý",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "On-chain (Tồn kho sàn & Cá voi / Miner)",
+        weight: "15%",
+        bullWhen: "BTC rút ròng khỏi sàn về ví lạnh, ví dài hạn tích lũy.",
+        bearWhen: "BTC nạp ròng lớn lên sàn tập trung, thợ đào bán mạnh.",
+        watch: "Exchange Netflow, Miner Reserve",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Chu kỳ Cung & Pháp lý Crypto",
+        weight: "10%",
+        bullWhen: "Khung pháp lý cởi mở, quỹ/quốc gia chấp nhận BTC dự trữ.",
+        bearWhen: "Siết thuế/cấm giao dịch, sự cố sàn lớn hoặc stablecoin mất neo.",
+        watch: "Tin SEC, Chính sách Mỹ/EU/Châu Á, Peg USDT/USDC",
+        impact: "Mạnh (Đột biến)",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Kỹ thuật (VZO, OBV, EMA & Khối lượng)",
+        weight: "10%",
+        bullWhen: "Vượt kháng cự kèm Volume Binance tăng, VZO móc lên, OBV mây xanh.",
+        bearWhen: "Phân kỳ giảm + VZO móc xuống từ vùng +65, mất EMA20/50.",
+        watch: "Tab Biểu Đồ VZO & OBV (Live Binance) + Pivot",
+        impact: "Trung bình",
+        impactClass: "dd-impact-medium"
+      }
+    ],
+    widgets: [
+      { id: "dd_widget_1", title: "🏦 Quỹ Spot Bitcoin ETF BlackRock (IBIT) — Dòng Vốn Phố Wall", symbol: "NASDAQ:IBIT", note: "Phản ánh trực tiếp nhu cầu Bitcoin của các tổ chức tài chính Mỹ." },
+      { id: "dd_widget_2", title: "💵 Chỉ Số USD (DXY) — Thước Đo Thanh Khoản Rủi Ro", symbol: "TVC:DXY", note: "DXY giảm thường hỗ trợ dòng tiền vào tài sản rủi ro như BTCUSD." }
+    ],
+    checklist: [
+      "Kiểm tra dòng tiền ETF ngày gần nhất và trạng thái DXY/USTEC trước khi mở vị thế.",
+      "Tránh FOMO Long khi VZO quá mua (> +65) hoặc Funding quá nóng; ưu tiên canh nhịp rũ hàng tại S1/EMA20.",
+      "Bitcoin biến động biên độ rộng: Luôn chia vốn và đặt Stop Loss rõ ràng ngoài vùng quét râu nến."
+    ]
+  }
+};
+
+function getDeepDiveProfileForSymbol(symbol) {
+  if (DEEP_DIVE_PROFILES[symbol.code]) {
+    return DEEP_DIVE_PROFILES[symbol.code];
+  }
+  if (symbol.category === "Crypto") {
+    return {
+      ...DEEP_DIVE_PROFILES.BTCUSD,
+      title: `${symbol.code} — PHÂN TÍCH CHUYÊN SÂU ĐỘNG LỰC TĂNG & HẠ GIÁ`,
+      subtitle: `Biến động của ${symbol.name} chịu ảnh hưởng lớn bởi xu hướng Bitcoin (BTC), thanh khoản USD và dòng tiền đầu cơ trên thị trường Crypto.`
+    };
+  }
+
+  const isEnergy = symbol.code === "USOIL";
+  const isIndex = symbol.category === "Chỉ số";
+  return {
+    title: `${symbol.code} — PHÂN TÍCH CHUYÊN SÂU ĐỘNG LỰC TĂNG & HẠ GIÁ`,
+    subtitle: `Tổng hợp các yếu tố cơ bản, chính sách tiền tệ và dòng tiền chính quyết định xu hướng tăng hoặc giảm của ${symbol.name}.`,
+    focusBadge: isEnergy
+      ? "⚖️ Trọng tâm: OPEC+ • Tồn kho EIA • Địa chính trị"
+      : (isIndex ? "⚖️ Trọng tâm: Lãi suất Fed • Lợi suất US10Y • Báo cáo lợi nhuận" : "⚖️ Trọng tâm: Chênh lệch lãi suất NHTW • DXY • Tin vĩ mô"),
+    bullDrivers: isEnergy
+      ? [
+          { title: "1. OPEC+ cắt giảm sản lượng", weight: "30%", desc: "Thắt chặt nguồn cung toàn cầu trực tiếp đẩy giá dầu WTI đi lên." },
+          { title: "2. Tồn kho dầu Mỹ (EIA) giảm mạnh", weight: "25%", desc: "Cho thấy nhu cầu tiêu thụ nhiên liệu thực tế đang cao hơn dự báo." },
+          { title: "3. Căng thẳng địa chính trị vùng mỏ / vận tải biển", weight: "25%", desc: "Nguy cơ gián đoạn nguồn cung ở Trung Đông hoặc Biển Đỏ đẩy giá dầu tăng sốc." },
+          { title: "4. Kinh tế Mỹ/Trung Quốc phục hồi & USD yếu", weight: "20%", desc: "Nhu cầu sản xuất công nghiệp tăng cộng hưởng với đồng USD giảm giá." }
+        ]
+      : (isIndex
+        ? [
+            { title: "1. Fed hạ lãi suất & Lợi suất trái phiếu giảm", weight: "30%", desc: "Chi phí vốn rẻ giúp doanh nghiệp tăng trưởng và nâng định giá cổ phiếu." },
+            { title: "2. Kết quả kinh doanh Big Tech / Doanh nghiệp vượt kỳ vọng", weight: "30%", desc: "Doanh thu và biên lợi nhuận tăng (đặc biệt nhóm AI/Bán dẫn) kéo chỉ số lập đỉnh." },
+            { title: "3. Dữ liệu việc làm & Kinh tế hạ cánh mềm", weight: "20%", desc: "Lạm phát giảm mà không suy thoái là kịch bản lý tưởng nhất cho chứng khoán." },
+            { title: "4. Dòng tiền quỹ & Tâm lý Risk-on", weight: "20%", desc: "Vốn đổ mạnh vào các ETF chỉ số lớn khi thị trường ổn định." }
+          ]
+        : [
+            { title: "1. NHTW đồng tiền đứng trước (EUR/GBP) cứng rắn hơn Fed", weight: "35%", desc: "Chênh lệch lãi suất thu hẹp về phía có lợi cho EUR/GBP kéo cặp tiền tăng." },
+            { title: "2. Đồng USD (DXY) suy yếu", weight: "30%", desc: "Tin kinh tế Mỹ yếu hoặc Fed ôn hòa làm USD giảm, đẩy EURUSD/GBPUSD đi lên." },
+            { title: "3. Dữ liệu PMI / GDP Khu vực Eurozone & Anh tích cực", weight: "20%", desc: "Kinh tế châu Âu khởi sắc hỗ trợ dòng vốn quay lại đồng tiền bản địa." },
+            { title: "4. Tâm lý ưa rủi ro toàn cầu (Risk-on)", weight: "15%", desc: "Khi thị trường bớt lo ngại khủng hoảng, vốn giảm trú ẩn vào USD." }
+          ]),
+    bearDrivers: isEnergy
+      ? [
+          { title: "1. OPEC+ tăng sản lượng hoặc bất đồng nội bộ", weight: "30%", desc: "Nguồn cung tăng nhanh hơn cầu khiến giá dầu chịu áp lực giảm kéo dài." },
+          { title: "2. Tồn kho dầu Mỹ (EIA) tăng vọt", weight: "25%", desc: "Dấu hiệu dư cung hoặc nhu cầu tiêu thụ năng lượng đang suy yếu." },
+          { title: "3. Nguy cơ suy thoái kinh tế toàn cầu", weight: "25%", desc: "PMI sản xuất yếu tại Mỹ/Trung Quốc làm giảm kỳ vọng tiêu thụ dầu." },
+          { title: "4. Đồng USD tăng mạnh / Hạ nhiệt xung đột", weight: "20%", desc: "USD mạnh làm dầu đắt hơn với nước nhập khẩu và rút bớt phần bù rủi ro." }
+        ]
+      : (isIndex
+        ? [
+            { title: "1. Fed giữ lãi suất cao / Lợi suất US10Y tăng mạnh", weight: "30%", desc: "Chi phí vay cao ăn mòn lợi nhuận doanh nghiệp và hút vốn sang trái phiếu." },
+            { title: "2. Lợi nhuận doanh nghiệp giảm hoặc dự báo yếu", weight: "30%", desc: "Các công ty đầu tàu hạ triển vọng tăng trưởng gây bán tháo diện rộng." },
+            { title: "3. Nguy cơ suy thoái hoặc lạm phát quay lại", weight: "25%", desc: "Dữ liệu xấu làm dấy lên lo ngại đình lạm (Stagflation)." },
+            { title: "4. Bất ổn địa chính trị / Tâm lý Risk-off", weight: "15%", desc: "Nhà đầu tư rút khỏi cổ phiếu chuyển sang tiền mặt, USD và Vàng." }
+          ]
+        : [
+            { title: "1. Fed giữ lãi suất cao hơn ECB / BoE", weight: "35%", desc: "Lợi thế lãi suất nghiêng về USD khiến dòng tiền ưu tiên nắm giữ USD." },
+            { title: "2. Đồng USD (DXY) tăng mạnh", weight: "30%", desc: "Số liệu việc làm/lạm phát Mỹ nóng đẩy DXY lên và ép EURUSD/GBPUSD giảm." },
+            { title: "3. Kinh tế Eurozone / Anh suy yếu hoặc khủng hoảng năng lượng", weight: "20%", desc: "PMI/GDP kém buộc ECB hoặc BoE sớm hạ lãi suất." },
+            { title: "4. Tâm lý phòng thủ (Risk-off)", weight: "15%", desc: "Biến động thị trường đẩy vốn quay về đồng USD trú ẩn." }
+          ]),
+    tableRows: [
+      {
+        factor: "Động lực Vĩ mô chính",
+        weight: "40%",
+        bullWhen: "Chính sách tiền tệ / nguồn cung ủng hộ chiều mua của tài sản.",
+        bearWhen: "Yếu tố vĩ mô đảo chiều gây áp lực rút vốn hoặc dư cung.",
+        watch: isEnergy ? "OPEC+, Tồn kho EIA" : "Fed, ECB/BoE, US10Y, DXY",
+        impact: "Rất mạnh",
+        impactClass: "dd-impact-critical"
+      },
+      {
+        factor: "Tin tức Kinh tế Định kỳ",
+        weight: "35%",
+        bullWhen: "Dữ liệu công bố thực tế tốt hơn kỳ vọng theo hướng hỗ trợ giá.",
+        bearWhen: "Dữ liệu xấu bất ngờ hoặc tạo lợi thế cho phe đối nghịch (USD).",
+        watch: "Lịch kinh tế tab 📅 (CPI, NFP, PMI, GDP)",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      },
+      {
+        factor: "Kỹ thuật & Dòng tiền (VZO + OBV)",
+        weight: "25%",
+        bullWhen: "Giá trên EMA20/50, VZO móc lên, OBV mây xanh xác nhận cầu.",
+        bearWhen: "Giá mất EMA20/50, VZO móc xuống, OBV chuyển mây đỏ.",
+        watch: "Tab Biểu Đồ Kèm VZO & OBV + Pivot S1/R1",
+        impact: "Mạnh",
+        impactClass: "dd-impact-high"
+      }
+    ],
+    widgets: [
+      { id: "dd_widget_1", title: `📈 Biểu Đồ Tổng Quan ${symbol.code} (12 Tháng)`, symbol: symbol.tv_symbol, note: "Quan sát xu hướng khung lớn trước khi quyết định vị thế." },
+      { id: "dd_widget_2", title: "💵 Chỉ Số USD (DXY) — Thước Đo Sức Mạnh Tiền Tệ", symbol: "TVC:DXY", note: "Theo dõi biến động đồng USD tác động lên thị trường." }
+    ],
+    checklist: [
+      "Kiểm tra lịch tin kinh tế mạnh trong ngày ở tab 📅 bên phải.",
+      "Ưu tiên giao dịch thuận chiều xu hướng chính và đồng thuận VZO + OBV.",
+      "Đặt Stop Loss theo ATR và đảm bảo tỷ lệ Rủi ro / Lợi nhuận tối thiểu 1:1.5."
+    ]
+  };
+}
+
+function buildDeepDiveLiveMetricsHtml() {
+  const m = latestAnalysis;
+  const price = m ? m.price : (currentSymbol.live_price || currentSymbol.base_price);
+  const dec = currentSymbol.decimals;
+  const vzoText = m ? `${m.vzoNow >= 0 ? "+" : ""}${m.vzoNow.toFixed(1)} (${m.vzoHookUp ? "Móc lên" : "Móc xuống"})` : "Đang tính...";
+  const obvText = m ? `${m.obvNow >= 0 ? "+" : ""}${m.obvNow.toFixed(2)} (${m.obvNow >= 0 ? "Mây xanh" : "Mây đỏ"})` : "Đang tính...";
+  const rsiText = m ? `${m.rsi14.toFixed(1)} (${m.rsi14 >= 70 ? "Quá mua" : m.rsi14 <= 30 ? "Quá bán" : (m.rsi14 >= 50 ? "Khỏe" : "Yếu")})` : "Đang tính...";
+  const trendText = m ? (m.price >= m.ema20 && m.ema20 >= m.ema50 ? "🟢 Tăng (Trên EMA20/50)" : (m.price < m.ema20 && m.ema20 < m.ema50 ? "🔴 Giảm (Dưới EMA20/50)" : "🟡 Giằng co")) : "Đang tải...";
+
+  return `
+    <div class="dd-live-metric">
+      <div class="dd-live-metric-label">Giá ${currentSymbol.code} (${liveStatusInfo.isLive ? "Live" : "Tham chiếu"})</div>
+      <div class="dd-live-metric-val">${price.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec })}</div>
+    </div>
+    <div class="dd-live-metric">
+      <div class="dd-live-metric-label">Xu Hướng EMA 20 / 50</div>
+      <div class="dd-live-metric-val" style="font-family: inherit; font-size: 13px;">${trendText}</div>
+    </div>
+    <div class="dd-live-metric">
+      <div class="dd-live-metric-label">Chỉ Báo VZO (Khối lượng)</div>
+      <div class="dd-live-metric-val ${m && m.vzoHookUp ? "text-green" : "text-red"}">${vzoText}</div>
+    </div>
+    <div class="dd-live-metric">
+      <div class="dd-live-metric-label">Chỉ Báo OBV (Áp lực tiền)</div>
+      <div class="dd-live-metric-val ${m && m.obvNow >= 0 ? "text-green" : "text-red"}">${obvText}</div>
+    </div>
+    <div class="dd-live-metric">
+      <div class="dd-live-metric-label">Động Lượng RSI (14)</div>
+      <div class="dd-live-metric-val ${m && m.rsi14 >= 50 ? "text-green" : "text-red"}">${rsiText}</div>
+    </div>
+  `;
+}
+
+function updateDeepDiveLiveStrip() {
+  const strip = document.getElementById("dd_live_strip");
+  if (strip) {
+    strip.innerHTML = buildDeepDiveLiveMetricsHtml();
   }
 }
 
-function renderGoldDeepDive(container) {
-  container.innerHTML = `
-    <!-- HERO BANNER TỔNG QUAN -->
-    <div class="macro-hero-banner">
-      <div>
-        <div class="macro-hero-title">
-          <span style="font-size: 28px;">🟡</span>
-          <span>XAUUSD — BẢNG ĐIỀU HÀNH PHÂN TÍCH VĨ MÔ & DÒNG TIỀN TỔ CHỨC</span>
+function renderDeepDive() {
+  const container = document.getElementById("deep_dive_container");
+  if (!container) return;
+
+  const profile = getDeepDiveProfileForSymbol(currentSymbol);
+
+  const renderDriverItems = (items) => items.map(item => `
+    <div class="dd-driver-item">
+      <div class="dd-driver-item-title">
+        <span>${item.title}</span>
+        <span class="dd-weight-badge">Trọng số ${item.weight}</span>
+      </div>
+      <div class="dd-driver-item-desc">${item.desc}</div>
+    </div>
+  `).join("");
+
+  const renderTableRows = (rows) => rows.map(r => `
+    <tr>
+      <td>
+        <div style="font-weight: 800; color: #ffffff;">${r.factor}</div>
+        <span class="dd-weight-badge">Trọng số ${r.weight}</span>
+      </td>
+      <td style="color: #86efac;">${r.bullWhen}</td>
+      <td style="color: #fca5a5;">${r.bearWhen}</td>
+      <td style="color: #cbd5e1; font-weight: 600;">${r.watch}</td>
+      <td><span class="dd-impact-pill ${r.impactClass}">${r.impact}</span></td>
+    </tr>
+  `).join("");
+
+  const renderWidgetCards = (widgets) => widgets.map(w => `
+    <div class="macro-card">
+      <div class="macro-card-header">
+        <div>
+          <div class="macro-card-title">${w.title}</div>
+          <div class="macro-card-subtitle">${w.note}</div>
         </div>
-        <div class="macro-hero-sub">
-          Hệ thống chuyên sâu đánh giá 7 trụ cột định giá Vàng: Lãi suất Fed, Chỉ số DXY, Lạm phát CPI/PCE, Gom ròng Ngân hàng Trung ương, Quỹ ETF SPDR, Nguồn cung mỏ & Bất ổn địa chính trị.
+      </div>
+      <div class="macro-chart-box" id="${w.id}"></div>
+    </div>
+  `).join("");
+
+  container.innerHTML = `
+    <!-- 1. HERO BANNER + CHỈ SỐ LIVE HIỆN TẠI -->
+    <div class="macro-hero-banner">
+      <div style="flex: 1; min-width: 280px;">
+        <div class="macro-hero-title">
+          <span style="font-size: 26px;">${currentSymbol.icon}</span>
+          <span>${profile.title}</span>
+        </div>
+        <div class="macro-hero-sub">${profile.subtitle}</div>
+        <div class="dd-live-strip" id="dd_live_strip">
+          ${buildDeepDiveLiveMetricsHtml()}
         </div>
       </div>
       <div>
-        <div class="macro-score-badge">
-          <span style="font-size: 20px;">🔥</span>
-          <span>ĐIỂM VĨ MÔ: 88/100 (SIÊU TĂNG TRƯỞNG)</span>
+        <div class="macro-score-badge" style="border-color: #38bdf8; color: #38bdf8; background: rgba(56, 189, 248, 0.12);">
+          <span>${profile.focusBadge}</span>
         </div>
       </div>
     </div>
 
-    <!-- MA TRẬN 8 THẺ PHÂN TÍCH VĨ MÔ -->
+    <!-- 2. HAI CỘT ĐỐI CHIẾU: YẾU TỐ LÀM TĂNG GIÁ vs YẾU TỐ LÀM HẠ GIÁ -->
+    <div class="dd-drivers-grid">
+      <div class="dd-driver-card bull">
+        <div class="macro-card-header" style="margin-bottom: 4px;">
+          <div>
+            <div class="macro-card-title" style="color: #00e676;">🟢 YẾU TỐ ĐẨY ${currentSymbol.code} TĂNG GIÁ</div>
+            <div class="macro-card-subtitle">Các điều kiện thuận lợi cho kịch bản MUA (LONG)</div>
+          </div>
+          <span class="macro-impact-tag impact-bullish">TĂNG GIÁ</span>
+        </div>
+        <div class="dd-driver-list">
+          ${renderDriverItems(profile.bullDrivers)}
+        </div>
+      </div>
+
+      <div class="dd-driver-card bear">
+        <div class="macro-card-header" style="margin-bottom: 4px;">
+          <div>
+            <div class="macro-card-title" style="color: #ff5252;">🔴 YẾU TỐ ÉP ${currentSymbol.code} HẠ GIÁ</div>
+            <div class="macro-card-subtitle">Các rủi ro / áp lực kích hoạt kịch bản BÁN (SHORT)</div>
+          </div>
+          <span class="macro-impact-tag impact-bearish">HẠ GIÁ</span>
+        </div>
+        <div class="dd-driver-list">
+          ${renderDriverItems(profile.bearDrivers)}
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. BẢNG PHÂN TÍCH CHUYÊN SÂU RIÊNG -->
+    <div class="dd-table-card">
+      <div class="macro-card-header" style="margin-bottom: 0;">
+        <div>
+          <div class="macro-card-title">📋 BẢNG MA TRẬN PHÂN TÍCH CHUYÊN SÂU: ${currentSymbol.code}</div>
+          <div class="macro-card-subtitle">Đối chiếu điều kiện tăng/giảm, mức trọng số và các chỉ báo cần theo dõi trước khi vào lệnh</div>
+        </div>
+        <span class="macro-impact-tag impact-neutral">BẢNG CHUẨN PRO</span>
+      </div>
+      <div class="dd-table-wrap">
+        <table class="dd-analysis-table">
+          <thead>
+            <tr>
+              <th style="width: 19%;">Yếu tố cốt lõi</th>
+              <th style="width: 24%;">🟢 Khi nào đẩy GIÁ TĂNG</th>
+              <th style="width: 24%;">🔴 Khi nào ép GIÁ GIẢM</th>
+              <th style="width: 21%;">📡 Chỉ số / Tin theo dõi</th>
+              <th style="width: 12%;">Mức độ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${renderTableRows(profile.tableRows)}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 4. BIỂU ĐỒ TƯƠNG QUAN LIVE & CHECKLIST THỰC CHIẾN -->
     <div class="macro-grid">
+      ${renderWidgetCards(profile.widgets)}
+    </div>
 
-      <!-- THẺ 1: CHỈ SỐ DXY -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">💵 Sức Mạnh Đồng USD — Chỉ Số DXY</div>
-            <div class="macro-card-subtitle">Đo lường sức mạnh đồng bạc xanh so với rổ 6 ngoại tệ lớn</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 ĐẨY GIÁ VÀNG TĂNG (+25đ)</span>
-        </div>
-        <div class="macro-chart-box" id="tv_dxy_embed_box"></div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Điểm DXY Hiện Tại:</span>
-          <span class="macro-stat-val text-red">102.40 (Gãy MA200)</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Tương quan với Vàng:</span>
-          <span class="macro-stat-val">-0.88 (Nghịch biến mạnh mẽ)</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> DXY và XAUUSD có mối tương quan nghịch đảo lên tới -88%. Khi USD suy yếu, chi phí mua vàng của các nhà đầu tư nắm giữ đồng tiền khác rẻ đi, kích hoạt dòng tiền toàn cầu đổ xô gom vàng vật chất lẫn phái sinh.
-        </div>
+    <div class="dd-table-card" style="border-color: rgba(8, 153, 129, 0.5);">
+      <div class="macro-card-title" style="color: #00e5ff; margin-bottom: 10px;">
+        🎯 CHECKLIST 3 BƯỚC GIAO DỊCH ${currentSymbol.code} CHO TRADER QUANG
       </div>
-
-      <!-- THẺ 2: LÃI SUẤT & FED -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">🏛️ Lãi Suất & Chính Sách Nới Lỏng Của Fed</div>
-            <div class="macro-card-subtitle">Đỉnh chu kỳ 5.50% bước vào pha cắt giảm liên tiếp</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 ĐẨY GIÁ VÀNG TĂNG (+30đ)</span>
-        </div>
-        <div class="macro-chart-box">
-          <svg width="100%" height="100%" viewBox="0 0 400 200" preserveAspectRatio="none">
-            <!-- Background grid -->
-            <line x1="0" y1="40" x2="400" y2="40" stroke="#1e2433" stroke-dasharray="3,3" />
-            <line x1="0" y1="90" x2="400" y2="90" stroke="#1e2433" stroke-dasharray="3,3" />
-            <line x1="0" y1="140" x2="400" y2="140" stroke="#1e2433" stroke-dasharray="3,3" />
-            <!-- Path Fed Rate -->
-            <path d="M 20,160 L 90,160 L 140,45 L 230,45 L 290,95 L 340,120 L 380,140" fill="none" stroke="#00e676" stroke-width="3" />
-            <!-- Fill gradient -->
-            <path d="M 20,160 L 90,160 L 140,45 L 230,45 L 290,95 L 340,120 L 380,140 L 380,180 L 20,180 Z" fill="rgba(0, 230, 118, 0.1)" />
-            <!-- Labels -->
-            <text x="25" y="150" fill="#94a3b8" font-size="10">2021: 0.25%</text>
-            <text x="150" y="35" fill="#ff5252" font-size="11" font-weight="bold">Đỉnh 2023: 5.50%</text>
-            <text x="260" y="85" fill="#00e676" font-size="11" font-weight="bold">Pha Hạ Lãi Suất</text>
-            <text x="320" y="160" fill="#38bdf8" font-size="10">Kỳ vọng: 3.50%</text>
-          </svg>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Lãi suất Fed Hiện Tại:</span>
-          <span class="macro-stat-val text-green">4.50% - 4.75% (Đang hạ)</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Lợi suất thực 10Y (Real Yield):</span>
-          <span class="macro-stat-val">Hạ nhiệt dưới 1.8%</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Vàng là tài sản phi lợi tức. Khi Fed hạ lãi suất và lợi suất thực giảm sâu, chi phí cơ hội nắm giữ vàng giảm mạnh, dòng vốn khổng lồ từ tiền gửi và trái phiếu chính phủ sẽ chuyển dịch vào Vàng.
-        </div>
+      <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #e2e8f0; line-height: 1.5;">
+        ${profile.checklist.map((step, idx) => `<div><b>Bước ${idx + 1}:</b> ${step}</div>`).join("")}
       </div>
-
-      <!-- THẺ 3: LẠM PHÁT CPI & PCE -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">📊 Áp Lực Lạm Phát: CPI & Core PCE Mỹ</div>
-            <div class="macro-card-subtitle">Lạm phát dai dẳng trên mức 2% trong kỷ nguyên nợ công cao</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 ĐẨY GIÁ VÀNG TĂNG (+15đ)</span>
-        </div>
-        <div class="macro-chart-box">
-          <svg width="100%" height="100%" viewBox="0 0 400 200">
-            <!-- Target line 2.0% -->
-            <line x1="20" y1="150" x2="380" y2="150" stroke="#f59e0b" stroke-dasharray="4,4" stroke-width="1.5" />
-            <text x="25" y="142" fill="#f59e0b" font-size="10" font-weight="bold">Mục Tiêu Fed: 2.0%</text>
-            <!-- CPI Bar -->
-            <rect x="90" y="70" width="50" height="80" fill="#38bdf8" rx="4" />
-            <text x="98" y="60" fill="#38bdf8" font-size="12" font-weight="bold">2.6%</text>
-            <text x="90" y="170" fill="#94a3b8" font-size="10">CPI Toàn Phần</text>
-            <!-- Core PCE Bar -->
-            <rect x="230" y="55" width="50" height="95" fill="#00e676" rx="4" />
-            <text x="238" y="45" fill="#00e676" font-size="12" font-weight="bold">2.8%</text>
-            <text x="230" y="170" fill="#94a3b8" font-size="10">Core PCE</text>
-          </svg>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Core PCE (Thước đo ưa thích):</span>
-          <span class="macro-stat-val text-green">2.8% (Neo cao)</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Nợ công nước Mỹ:</span>
-          <span class="macro-stat-val text-red">Vượt $35.8 ngàn tỷ USD</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Áp lực thâm hụt ngân sách và nợ công khổng lồ khiến sức mua của tiền giấy suy giảm. Vàng tiếp tục khẳng định vai trò là công cụ bảo hiểm xói mòn tiền tệ hữu hiệu nhất lịch sử.
-        </div>
-      </div>
-
-      <!-- THẺ 4: NGÂN HÀNG TRUNG ƯƠNG GOM MUA RÒNG -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">🏦 Ngân Hàng Trung Ương Toàn Cầu Gom Mua Ròng</div>
-            <div class="macro-card-subtitle">Làn sóng mua ròng lịch sử > 1,000 tấn/năm (World Gold Council)</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 SIÊU ĐỘNG LỰC TĂNG (+35đ)</span>
-        </div>
-        <div class="macro-chart-box">
-          <svg width="100%" height="100%" viewBox="0 0 400 200">
-            <!-- Bars for years -->
-            <rect x="40" y="130" width="45" height="50" fill="#64748b" rx="3" />
-            <text x="45" y="120" fill="#cbd5e1" font-size="10">450T (2021)</text>
-            <rect x="110" y="45" width="45" height="135" fill="#00e676" rx="3" />
-            <text x="110" y="35" fill="#00e676" font-size="10" font-weight="bold">1,082T (2022)</text>
-            <rect x="180" y="50" width="45" height="130" fill="#00e676" rx="3" />
-            <text x="180" y="40" fill="#00e676" font-size="10" font-weight="bold">1,037T (2023)</text>
-            <rect x="250" y="48" width="45" height="132" fill="#00e676" rx="3" />
-            <text x="250" y="38" fill="#00e676" font-size="10" font-weight="bold">1,040T (2024)</text>
-            <rect x="320" y="42" width="45" height="138" fill="#f59e0b" rx="3" />
-            <text x="315" y="32" fill="#f59e0b" font-size="10" font-weight="bold">>1,080T (2025+)</text>
-          </svg>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">NHTW Gom Nhiều Nhất:</span>
-          <span class="macro-stat-val text-green">PBOC (TQ), Ấn Độ, Ba Lan, Thổ Nhĩ Kỳ</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Xu hướng Chiến Lược:</span>
-          <span class="macro-stat-val">Phi đô la hóa (De-dollarization)</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Sau sự kiện đóng băng dự trữ USD của Nga, các ngân hàng trung ương đã đẩy mạnh gom vàng vật chất về kho dự trữ nội địa để tự chủ tài chính. Lực cầu này cực kỳ kiên định và không bao giờ xả hàng chốt lời.
-        </div>
-      </div>
-
-      <!-- THẺ 5: DÒNG TIỀN QUỸ SPDR -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">🐋 Dòng Tiền Quỹ ETF SPDR Gold Shares (GLD)</div>
-            <div class="macro-card-subtitle">Lượng vàng dự trữ của quỹ tín thác vàng lớn nhất hành tinh</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 ĐẨY GIÁ VÀNG TĂNG (+20đ)</span>
-        </div>
-        <div class="macro-chart-box" id="tv_gld_embed_box"></div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Trữ Lượng Vàng Của SPDR:</span>
-          <span class="macro-stat-val text-green">885.6 Tấn (Gom ròng trở lại)</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Báo cáo Vị Thế COT:</span>
-          <span class="macro-stat-val">Quỹ đầu cơ Phố Wall tăng vị thế Long ròng</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Dòng tiền ETF phản ánh tâm lý dòng tiền thông minh (Smart Money). Khi SPDR chuyển sang chu kỳ gom ròng (Inflow), lực mua phái sinh và vật chất song hành đẩy giá vàng phá các mốc kháng cự cực nhanh.
-        </div>
-      </div>
-
-      <!-- THẺ 6: NGUỒN CUNG MỎ & TÁI CHẾ -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">⛏️ Nguồn Cung Khai Thác Mỏ & Vàng Tái Chế</div>
-            <div class="macro-card-subtitle">Sản lượng khai thác mỏ chạm trần bình nguyên (Peak Gold)</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 THẮT CHẶT NGUỒN CUNG (+15đ)</span>
-        </div>
-        <div class="macro-chart-box">
-          <svg width="100%" height="100%" viewBox="0 0 400 200">
-            <!-- Donut / Pie comparison -->
-            <circle cx="120" cy="100" r="65" fill="none" stroke="#00e676" stroke-width="28" stroke-dasharray="300 100" />
-            <circle cx="120" cy="100" r="65" fill="none" stroke="#f59e0b" stroke-width="28" stroke-dasharray="100 300" stroke-dashoffset="-300" />
-            <text x="80" y="105" fill="white" font-size="14" font-weight="bold">CUNG VÀNG</text>
-            <!-- Legend -->
-            <rect x="220" y="60" width="14" height="14" fill="#00e676" rx="2" />
-            <text x="245" y="72" fill="#e2e8f0" font-size="11">Khai Thác Mỏ: ~3,650T (75%)</text>
-            <rect x="220" y="95" width="14" height="14" fill="#f59e0b" rx="2" />
-            <text x="245" y="107" fill="#e2e8f0" font-size="11">Vàng Tái Chế: ~1,200T (25%)</text>
-            <text x="220" y="145" fill="#ff5252" font-size="11" font-weight="bold">Chi phí AISC: $1,550/oz</text>
-          </svg>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Chi phí sản xuất toàn phần (AISC):</span>
-          <span class="macro-stat-val text-gold">$1,450 - $1,600 / oz (Tăng 45%)</span>
-        </div>
-        <div class="macro-stat-row">
-          <span class="macro-stat-label">Tốc độ phát hiện mỏ mới:</span>
-          <span class="macro-stat-val text-red">Giảm 60% trong thập kỷ qua</span>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Việc tìm kiếm mỏ vàng chất lượng cao ngày càng cạn kiệt. Chi phí AISC trung bình ngành $1,550/oz tạo ra 'mức sàn kỹ thuật', bảo đảm giá vàng không thể rớt sâu vì các mỏ sẽ ngừng bán nếu giá quá thấp.
-        </div>
-      </div>
-
-      <!-- THẺ 7: BẤT ỔN ĐỊA CHÍNH TRỊ -->
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title">🌍 Bất Ổn Địa Chính Trị & Tin Tình Báo Quốc Tế</div>
-            <div class="macro-card-subtitle">Chiến sự, xung đột thương mại và phân mảnh tiền tệ toàn cầu</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish">🟢 TRÚ ẨN AN TOÀN TỐI CAO (+35đ)</span>
-        </div>
-        <div style="margin: 10px 0;">
-          <div class="news-intel-item">
-            <span class="news-intel-tag" style="background: rgba(242,54,69,0.2); color: #ff5252;">🔴 NÓNG</span>
-            <div><b>Trung Đông & Biển Đỏ:</b> Căng thẳng eo biển Hormuz và nguy cơ gián đoạn thương mại thúc đẩy nhu cầu trú ẩn an toàn vào Vàng miếng.</div>
-          </div>
-          <div class="news-intel-item">
-            <span class="news-intel-tag" style="background: rgba(0,230,118,0.2); color: #00e676;">⚡ BRICS</span>
-            <div><b>Phi đô la hóa:</b> Khối BRICS mở rộng đẩy mạnh thanh toán song phương bằng vàng vật chất, né tránh hệ thống SWIFT/USD.</div>
-          </div>
-          <div class="news-intel-item">
-            <span class="news-intel-tag" style="background: rgba(41,98,255,0.2); color: #38bdf8;">📈 WALL ST</span>
-            <div><b>Dự báo Phố Wall:</b> Goldman Sachs và JPMorgan đồng loạt nâng dự báo giá vàng dài hạn lên các đỉnh cao lịch sử mới.</div>
-          </div>
-        </div>
-        <div class="macro-analysis-text">
-          💡 <b>Cơ chế tác động:</b> Trong mọi biến cố chiến tranh và khủng hoảng địa chính trị, Vàng là tài sản duy nhất không có rủi ro đối tác (Zero Counterparty Risk) và không phụ thuộc vào lời hứa của bất kỳ chính phủ nào.
-        </div>
-      </div>
-
-      <!-- THẺ 8: KẾT LUẬN CHIẾN LƯỢC CHO TRADER QUANG -->
-      <div class="macro-card" style="border: 1.5px solid #00e676; background: linear-gradient(145deg, #182333, #101622);">
-        <div class="macro-card-header">
-          <div>
-            <div class="macro-card-title" style="color: #00e676;">🎯 KẾT LUẬN CHIẾN LƯỢC CHO TRADER QUANG</div>
-            <div class="macro-card-subtitle">Ma trận tổng hợp quyết định giao dịch trung & dài hạn</div>
-          </div>
-          <span class="macro-impact-tag impact-bullish" style="font-size: 13px;">🟢 MUA CHỦ ĐẠO (STRONG BUY)</span>
-        </div>
-        <div style="padding: 10px 0;">
-          <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
-            <span style="font-size: 20px;">💎</span>
-            <div style="font-size: 13px; color: #ffffff;"><b>Định hướng vị thế:</b> Ưu tiên <b>90% vị thế MUA (LONG)</b>. Vĩ mô toàn cầu đang hội tụ đủ mọi điều kiện lý tưởng cho một siêu chu kỳ tăng giá của Vàng.</div>
-          </div>
-          <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 8px;">
-            <span style="font-size: 20px;">🎯</span>
-            <div style="font-size: 13px; color: #ffffff;"><b>Chiến lược vào lệnh:</b> Canh các nhịp rung lắc, tin tức bất ngờ điều chỉnh kỹ thuật (Buy the Dip) tại các vùng Hỗ trợ then chốt (S1, S2, EMA 50, EMA 200).</div>
-          </div>
-          <div style="display: flex; gap: 10px; align-items: center;">
-            <span style="font-size: 20px;">⚠️</span>
-            <div style="font-size: 13px; color: #ff5252;"><b>Cảnh báo quan trọng:</b> Hạn chế tối đa việc Bán khống (Short) dài hạn đối đầu với xu hướng vĩ mô khổng lồ này.</div>
-          </div>
-        </div>
-        <div class="macro-analysis-text" style="border-left-color: #00e676; background: rgba(0,230,118,0.08);">
-          ✨ <b>Tổng kết:</b> 7/7 Trụ cột vĩ mô (Lãi suất Fed hạ + DXY suy yếu + Lạm phát dai dẳng + NHTW gom vàng kỷ lục + Quỹ SPDR gom ròng + Nguồn cung mỏ chạm trần + Địa chính trị căng thẳng) đều đồng thuận 100% ủng hộ xu hướng TĂNG TRƯỞNG MẠNH MẼ của VÀNG.
-        </div>
-      </div>
-
     </div>
   `;
 
-  // Nhúng widget TradingView cho DXY và SPDR GLD
-  renderTradingViewMiniOverview("tv_dxy_embed_box", "TVC:DXY");
-  renderTradingViewMiniOverview("tv_gld_embed_box", "AMEX:GLD");
-}
-
-function renderGenericDeepDive(container, symbol) {
-  container.innerHTML = `
-    <div class="macro-hero-banner">
-      <div>
-        <div class="macro-hero-title">
-          <span style="font-size: 28px;">${symbol.icon}</span>
-          <span>${symbol.code} — PHÂN TÍCH VĨ MÔ & ĐỘNG LỰC DÒNG TIỀN</span>
-        </div>
-        <div class="macro-hero-sub">
-          Đánh giá chuyên sâu các yếu tố cơ bản, cung cầu toàn cầu và dòng vốn định chế cho ${symbol.name}.
-        </div>
-      </div>
-      <div>
-        <div class="macro-score-badge">
-          <span>📊 VĨ MÔ TÍCH CỰC (76/100)</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="macro-grid" style="margin-top: 18px;">
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div class="macro-card-title">📈 Tương Quan Thị Trường Quốc Tế</div>
-          <span class="macro-impact-tag impact-bullish">🟢 TÍCH CỰC</span>
-        </div>
-        <div class="macro-chart-box" id="tv_generic_deep_box"></div>
-        <div class="macro-analysis-text">
-          Dòng tiền tổ chức đang hỗ trợ cho xu hướng tăng trung hạn của ${symbol.code}. Ưu tiên chiến lược thuận theo xu hướng chính.
-        </div>
-      </div>
-
-      <div class="macro-card">
-        <div class="macro-card-header">
-          <div class="macro-card-title">🎯 Khuyến Nghị Chiến Lược Giao Dịch</div>
-          <span class="macro-impact-tag impact-bullish">MUA / CANH MUA</span>
-        </div>
-        <div style="padding: 12px 0; font-size: 13px; line-height: 1.6;">
-          • <b>Vùng tích lũy:</b> Chờ đợi kiểm tra lại các mốc hỗ trợ Pivot Point then chốt.<br>
-          • <b>Tỷ lệ R:R:</b> Duy trì tối thiểu 1 : 2.0 cho mọi vị thế giao dịch.<br>
-          • <b>Quản trị rủi ro:</b> Luôn đặt dừng lỗ (Stop Loss) theo biến động ATR để bảo vệ tài khoản.
-        </div>
-      </div>
-    </div>
-  `;
-  renderTradingViewMiniOverview("tv_generic_deep_box", symbol.tv_symbol);
+  profile.widgets.forEach(w => {
+    renderTradingViewMiniOverview(w.id, w.symbol);
+  });
 }
 
 function renderTradingViewMiniOverview(containerId, tvSymbol) {
