@@ -387,17 +387,11 @@ body {
   overflow: hidden;
 }
 
-#tradingview_widget_container {
-  width: 100%;
-  height: 100%;
-  border: none;
-}
-
 /* Container cho Biểu đồ tích hợp VZO & OBV */
 #integrated_indicators_container {
   width: 100%;
   height: 100%;
-  display: none;
+  display: flex;
   flex-direction: column;
   background-color: #0b0e14;
   overflow: hidden;
@@ -428,6 +422,31 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.subchart-status-tag {
+  position: absolute;
+  top: 8px;
+  right: 72px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(19, 23, 34, 0.9);
+  border: 1px solid var(--border-light);
+  padding: 3px 9px;
+  border-radius: 4px;
+  z-index: 10;
+  cursor: pointer;
+}
+
+.subchart-status-tag.live {
+  color: #00e676;
+  border-color: rgba(0, 230, 118, 0.45);
+}
+
+.subchart-status-tag.warn {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.45);
 }
 
 /* --- DOCK PHẢI (INTELLIGENCE & SIGNALS PANEL) --- */
