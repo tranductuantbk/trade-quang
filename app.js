@@ -102,7 +102,7 @@ let currentSymbol = DEFAULT_SYMBOLS[0];
 let currentTimeframe = "60"; // 60 phút = 1H
 let activeCategory = "all";
 let activeDockTab = "signals";
-let activeChartView = "tradingview"; // 'tradingview', 'vzo_obv', 'deep_dive'
+let activeChartView = "vzo_obv"; // 'vzo_obv', 'deep_dive'
 let activePineTab = "vzo";
 let customSymbols = JSON.parse(localStorage.getItem("tq_custom_symbols") || "[]");
 
@@ -303,9 +303,7 @@ function selectSymbol(symbolObj) {
   currentSymbol = symbolObj;
   renderWatchlist();
   
-  if (activeChartView === "tradingview") {
-    renderTradingViewChart();
-  } else if (activeChartView === "deep_dive") {
+  if (activeChartView === "deep_dive") {
     renderDeepDive();
   }
   
@@ -313,27 +311,18 @@ function selectSymbol(symbolObj) {
   renderSignalsAndIntelligence();
 }
 
-// 6. CHUYỂN ĐỔI CHẾ ĐỘ XEM BIỂU ĐỒ (TRADINGVIEW PRO vs TÍCH HỢP VZO & OBV vs PHÂN TÍCH CHUYÊN SÂU)
+// 6. CHUYỂN ĐỔI CHẾ ĐỘ XEM BIỂU ĐỒ (TÍCH HỢP VZO & OBV vs PHÂN TÍCH CHUYÊN SÂU)
 function switchChartView(mode) {
   activeChartView = mode;
-  const btnTv = document.getElementById("btn_view_tv");
   const btnSub = document.getElementById("btn_view_subcharts");
   const btnDeep = document.getElementById("btn_view_deep");
-  const tvContainer = document.getElementById("tradingview_widget_container");
   const subContainer = document.getElementById("integrated_indicators_container");
   const deepContainer = document.getElementById("deep_dive_container");
   
-  if (btnTv) btnTv.classList.toggle("active", mode === "tradingview");
   if (btnSub) btnSub.classList.toggle("active", mode === "vzo_obv");
   if (btnDeep) btnDeep.classList.toggle("active", mode === "deep_dive");
   
-  if (mode === "tradingview") {
-    if (tvContainer) tvContainer.style.display = "block";
-    if (subContainer) subContainer.style.display = "none";
-    if (deepContainer) deepContainer.style.display = "none";
-    renderTradingViewChart();
-  } else if (mode === "vzo_obv") {
-    if (tvContainer) tvContainer.style.display = "none";
+  if (mode === "vzo_obv") {
     if (subContainer) subContainer.style.display = "flex";
     if (deepContainer) deepContainer.style.display = "none";
     if (liveBars.length > 0) {
@@ -341,54 +330,11 @@ function switchChartView(mode) {
     }
     loadRealMarketFeedForActiveSymbol();
   } else if (mode === "deep_dive") {
-    if (tvContainer) tvContainer.style.display = "none";
     if (subContainer) subContainer.style.display = "none";
     if (deepContainer) {
       deepContainer.style.display = "flex";
       renderDeepDive();
     }
-  }
-}
-
-// 7. NHÚNG BIỂU ĐỒ TRADINGVIEW PRO LIVE
-function renderTradingViewChart() {
-  const container = document.getElementById("tradingview_widget_container");
-  if (!container) return;
-  container.innerHTML = "";
-  
-  const chartDiv = document.createElement("div");
-  chartDiv.id = "tv_chart_inner";
-  chartDiv.style.width = "100%";
-  chartDiv.style.height = "100%";
-  container.appendChild(chartDiv);
-  
-  if (typeof TradingView !== "undefined") {
-    new TradingView.widget({
-      "autosize": true,
-      "symbol": currentSymbol.tv_symbol,
-      "interval": currentTimeframe,
-      "timezone": "Asia/Ho_Chi_Minh",
-      "theme": "dark",
-      "style": "1",
-      "locale": "vi_VN",
-      "toolbar_bg": "#1e222d",
-      "enable_publishing": false,
-      "hide_top_toolbar": false,
-      "hide_legend": false,
-      "save_image": true,
-      "container_id": "tv_chart_inner",
-      "studies": [
-        "MASimple@tv-basicstudies",
-        "RSI@tv-basicstudies",
-        "MACD@tv-basicstudies"
-      ],
-      "show_popup_button": true,
-      "popup_width": "1200",
-      "popup_height": "800",
-      "withdateranges": true,
-      "hide_side_toolbar": false,
-      "allow_symbol_change": true
-    });
   }
 }
 
@@ -398,9 +344,7 @@ function setTimeframe(tf) {
     btn.classList.toggle("active", btn.dataset.tf === tf);
   });
   
-  if (activeChartView === "tradingview") {
-    renderTradingViewChart();
-  } else if (activeChartView === "deep_dive") {
+  if (activeChartView === "deep_dive") {
     renderDeepDive();
   }
   loadRealMarketFeedForActiveSymbol();
@@ -2069,7 +2013,6 @@ function renderTradingViewMiniOverview(containerId, tvSymbol) {
 window.addEventListener("DOMContentLoaded", () => {
   checkAuthStatus();
   renderWatchlist();
-  renderTradingViewChart();
   renderSignalsAndIntelligence();
   renderBottomTickerTape();
   loadRealMarketFeedForActiveSymbol();
