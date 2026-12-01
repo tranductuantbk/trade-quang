@@ -24,10 +24,7 @@
       
       <!-- Chuyển đổi chế độ xem biểu đồ -->
       <div class="view-mode-group">
-        <button class="view-btn active" id="btn_view_tv" onclick="switchChartView('tradingview')">
-          🌐 TradingView Pro
-        </button>
-        <button class="view-btn" id="btn_view_subcharts" onclick="switchChartView('vzo_obv')">
+        <button class="view-btn active" id="btn_view_subcharts" onclick="switchChartView('vzo_obv')">
           ⚡ Biểu Đồ Kèm VZO & OBV
         </button>
         <button class="view-btn" id="btn_view_deep" onclick="switchChartView('deep_dive')">
@@ -49,6 +46,9 @@
 
     <!-- Nút chức năng góc phải -->
     <div class="header-actions">
+      <button class="action-btn" id="btn_data_source" onclick="openDataModal()" title="Cài đặt kết nối dữ liệu thật (Binance & Yahoo/Cloudflare)">
+        <span>📡</span> Nguồn Data
+      </button>
       <button class="action-btn action-btn-vip" onclick="openPineModal()" title="Xem mã và hướng dẫn 2 chỉ báo độc quyền">
         <span>⭐</span> Mã 2 Chỉ Báo VIP
       </button>
@@ -91,15 +91,15 @@
 
     <!-- TRUNG TÂM: KHU VỰC BIỂU ĐỒ -->
     <section class="center-chart">
-      <!-- 1. Biểu đồ TradingView Live Widget -->
-      <div id="tradingview_widget_container"></div>
-
-      <!-- 2. Biểu đồ Tích hợp Nến + VZO + OBV Trực Tiếp -->
+      <!-- 1. Biểu đồ Tích hợp Nến + VZO + OBV Trực Tiếp -->
       <div id="integrated_indicators_container">
         <!-- Pane 1: Nến Nhật & Supertrend (50% chiều cao) -->
         <div class="subchart-pane" style="height: 52%;" id="pane_price">
           <div class="subchart-title-tag">
             <span>📈</span> <span id="label_price_chart">XAUUSD — Nến Nhật & Supertrend</span>
+          </div>
+          <div class="subchart-status-tag" id="data_source_badge" onclick="openDataModal()" title="Bấm để cấu hình nguồn dữ liệu thật">
+            ⏳ Đang tải dữ liệu...
           </div>
           <canvas id="canvas_price" style="width: 100%; height: 100%;"></canvas>
         </div>
@@ -235,8 +235,57 @@
     </div>
   </div>
 
-  <!-- Nạp thư viện TradingView chính thức -->
-  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <!-- 6. MODAL CÀI ĐẶT NGUỒN DỮ LIỆU THẬT (LIVE DATA CONNECTOR) -->
+  <div class="lock-overlay" id="data_modal" style="display: none;">
+    <div class="pine-modal-card">
+      <div class="pine-modal-header">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 22px;">📡</span>
+          <div>
+            <div style="font-size: 16px; font-weight: 800; color: white;">KẾT NỐI DỮ LIỆU THỊ TRƯỜNG THẬT (LIVE FEED)</div>
+            <div style="font-size: 11px; color: #089981;">Tự động lấy nến thật &amp; cập nhật VZO / OBV theo thời gian thực</div>
+          </div>
+        </div>
+        <button class="action-btn" onclick="closeDataModal()" style="padding: 4px 10px;">✕ Đóng</button>
+      </div>
+
+      <div class="pine-modal-body">
+        <div class="guide-step-box" style="margin-top: 0; margin-bottom: 14px;">
+          <div><b>1. Crypto (BTCUSD, ETHUSD...):</b> Đã tự động kết nối <b>Binance Live API + WebSocket</b> (miễn phí, nhảy số theo từng giây, không cần cài đặt).</div>
+          <div style="margin-top: 6px;"><b>2. Vàng (XAUUSD), Dầu (USOIL), Forex, Chỉ số:</b> Lấy từ <b>Yahoo Finance</b>.</div>
+          <div style="margin-left: 14px; margin-top: 4px; color: #cbd5e1; font-size: 12px;">
+            • Nếu chạy trên máy qua <code>run_trade_quang.bat</code>: Tự động dùng proxy nội bộ <code>/api/yf</code>.<br>
+            • Nếu chạy trên <b>GitHub Pages</b>: Dán link <b>Cloudflare Worker Proxy</b> miễn phí của bạn bên dưới để trình duyệt đọc được dữ liệu Yahoo Finance mà không bị chặn CORS.
+          </div>
+        </div>
+
+        <label style="display: block; font-size: 12px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px;">
+          🔗 Link Cloudflare Worker Proxy (cho XAUUSD, USOIL, Forex, Chỉ số khi chạy Online):
+        </label>
+        <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+          <input type="text" id="yf_proxy_input" class="lock-input" style="padding: 9px 12px; font-size: 13px;" placeholder="https://trade-quang-yf.ten-cua-ban.workers.dev">
+          <button class="action-btn" onclick="saveDataProxyUrl()" style="background: #089981; border-color: #089981; color: white; white-space: nowrap;">
+            💾 Lưu &amp; Kết Nối
+          </button>
+          <button class="action-btn" onclick="clearDataProxyUrl()" style="white-space: nowrap;">
+            🗑️ Xóa
+          </button>
+        </div>
+        <div id="data_proxy_status" style="font-size: 12px; color: #94a3b8; margin-bottom: 12px;"></div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <span style="font-size: 12px; color: #00e5ff; font-weight: 700;">
+            ⚡ Mã Cloudflare Worker miễn phí (tạo 1 lần trong 2 phút tại dash.cloudflare.com):
+          </span>
+          <button class="action-btn" onclick="copyWorkerCode()" style="background: #2962ff; border-color: #2962ff; color: white; padding: 5px 12px;">
+            📋 COPY MÃ WORKER
+          </button>
+        </div>
+        <div class="code-preview-box" id="worker_code_preview" style="height: 185px;"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Nạp mã nguồn 2 chỉ báo Pine Script -->
   <script src="indicators_code.js"></script>
   <!-- Nạp logic điều khiển ứng dụng -->
